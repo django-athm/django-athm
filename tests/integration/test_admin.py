@@ -114,6 +114,12 @@ def test_admin_replays_then_confirms_full_refund(
     admin_client.post(payments, post)
     athm_http.assert_not_called()
     Payment.objects.filter(pk=payment.pk).update(total_refunded_amount=0)
+    provider["totalRefundedAmount"] = 1
+    failure = admin_client.post(payments, post, follow=True)
+    assert b"1 unconfirmed refund" in failure.content
+    assert not payment.operations.exists()
+    provider["totalRefundedAmount"] = 0
+    athm_http.reset_mock()
     data = {
         "refund": {
             "status": "COMPLETED",

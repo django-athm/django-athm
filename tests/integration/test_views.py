@@ -240,3 +240,52 @@ def test_concurrent_completion_cannot_be_overwritten(
         "status": "COMPLETED",
         "reference_number": provider["referenceNumber"],
     }
+
+
+def test_recheck_before_authorization_allows_cancellation_but_no_charge(
+    client, athm_http
+):
+    pk = str(uuid4())
+    payment = Payment.objects.create(ecommerce_id=pk, status="CONFIRM", total=3)
+    key = bind_checkout(client, pk)
+    data = {"ecommerce_id": pk}
+    athm_http.side_effect = [
+        httpx.Response(200, json={"status": "success", "data": result})
+        for result in (
+            {"ecommerceId": pk, "ecommerceStatus": "CONFIRM", "total": 1},
+            "Payment Cancelled.",
+        )
+    ]
+    assert (
+        client.post("/athm/api/authorize/", data, content_type=JSON).status_code == 409
+    )
+    assert not payment.operations.exists()
+    assert client.post("/athm/api/cancel/", data, content_type=JSON).status_code == 200
+    assert key not in client.session
+    assert client.get("/athm/api/status/", data).json()["status"] == "CANCEL"
+    assert (
+        client.post("/athm/api/authorize/", data, content_type=JSON).status_code == 400
+    )
+    assert [
+        call.args[0].url.path.split("/")[-1] for call in athm_http.call_args_list
+    ] == ["findPayment", "cancel"]
+
+
+def test_already_paid_checkout_cannot_be_charged_or_cancelled(
+    client, athm_http, provider
+):
+    pk = provider["ecommerceId"]
+    Payment.objects.create(ecommerce_id=pk, status="CONFIRM", total=provider["total"])
+    bind_checkout(client, pk)
+    data = {"ecommerce_id": pk}
+    for action in ("authorize", "cancel"):
+        assert (
+            client.post(f"/athm/api/{action}/", data, content_type=JSON).status_code
+            == 409
+        )
+    assert client.get("/athm/api/status/", data).json() == {
+        "status": "COMPLETED",
+        "reference_number": provider["referenceNumber"],
+    }
+    athm_http.assert_called_once()
+    assert athm_http.call_args.args[0].url.path.endswith("/findPayment")

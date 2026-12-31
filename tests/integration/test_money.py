@@ -195,3 +195,45 @@ def test_unresolved_refund_blocks_all_retries(athm_http, provider, mocker, failu
         sum(c.args[0].url.path.endswith("/refund") for c in athm_http.call_args_list)
         == 1
     )
+
+
+def test_refund_never_submits_against_an_unverified_balance(provider, athm_http):
+    payment = Payment.objects.create(
+        ecommerce_id=provider["ecommerceId"],
+        total=3,
+        status="COMPLETED",
+        reference_number=provider["referenceNumber"],
+    )
+    payment.refresh_from_db()
+    for amount, key in [("1.005", "fraction"), ("1", None), ("4", "excess")]:
+        with pytest.raises(ValueError):
+            PaymentService.refund(payment, Decimal(amount), idempotency_key=key)
+
+    lookup = athm_http.side_effect
+    for rows in (
+        [],
+        [provider, provider],
+        [{**provider, "totalRefundedAmount": 4}],
+        [{**provider, "totalRefundedAmount": 1}],
+    ):
+        athm_http.side_effect = [
+            httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "data": {"ecommerceStatus": "COMPLETED", **provider},
+                },
+            ),
+            httpx.Response(200, json=rows),
+        ]
+        with pytest.raises((ATHMovilError, ValueError)):
+            PaymentService.refund(payment)
+    athm_http.side_effect = lookup
+    provider["referenceNumber"] = "different"
+    with pytest.raises(ValueError):
+        PaymentService.refund(payment)
+    assert not payment.operations.exists() and not payment.refunds.exists()
+    assert all(
+        call.args[0].url.path.endswith(("/findPayment", "/searchTransaction"))
+        for call in athm_http.call_args_list
+    )
