@@ -1,0 +1,197 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+from threading import Event
+from uuid import uuid4
+
+import httpx
+import pytest
+from athm.exceptions import ATHMovilError
+from django.db import IntegrityError, connection, connections, transaction
+from django.test import Client
+
+from django_athm.models import Payment, Refund
+from django_athm.services import PaymentService
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def test_conflicting_requests_while_authorization_is_in_flight(client, athm_http):
+    if not connection.features.has_select_for_update:
+        pytest.skip("Requires row locking")
+    pk = str(uuid4())
+    Payment.objects.create(ecommerce_id=pk, total=3, status="CONFIRM")
+    session = client.session
+    session[f"athm_auth_{pk}"] = "secret"
+    session.save()
+    started, release = Event(), Event()
+
+    def authorize(request, **kwargs):
+        if request.url.path.endswith("/findPayment"):
+            return httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "data": {
+                        "ecommerceId": pk,
+                        "total": 3,
+                        "ecommerceStatus": "CONFIRM",
+                    },
+                },
+            )
+        assert request.url.path.endswith("/authorization")
+        started.set()
+        assert release.wait(10)
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "data": {
+                    "ecommerceId": pk,
+                    "total": 3,
+                    "ecommerceStatus": "COMPLETED",
+                    "referenceNumber": "paid",
+                },
+            },
+        )
+
+    def submit(action):
+        browser = Client()
+        browser.cookies = client.cookies.copy()
+        try:
+            return browser.post(
+                f"/athm/api/{action}/",
+                {"ecommerce_id": pk},
+                content_type="application/json",
+            ).status_code
+        finally:
+            connections.close_all()
+
+    athm_http.side_effect = authorize
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(submit, "authorize")
+        try:
+            assert started.wait(10)
+            assert submit("authorize") == submit("cancel") == 409
+        finally:
+            release.set()
+        assert first.result() == 200
+    assert athm_http.call_count == 2
+    assert Payment.objects.get().reference_number == "paid"
+
+
+def refund_response(row, amount, cumulative):
+    return httpx.Response(
+        200,
+        json={
+            "status": "success",
+            "data": {
+                "refund": {
+                    "referenceNumber": row["referenceNumber"],
+                    "refundedAmount": amount,
+                    "status": "COMPLETED",
+                },
+                "originalTransaction": {**row, "totalRefundedAmount": cumulative},
+            },
+        },
+    )
+
+
+def test_two_partial_refunds_with_same_provider_reference(
+    client, athm_http, provider, refund_webhook_payload
+):
+    payment = Payment.objects.create(
+        ecommerce_id=provider["ecommerceId"],
+        total=3,
+        status="COMPLETED",
+        reference_number=provider["referenceNumber"],
+    )
+    payment.refresh_from_db()
+    ledger = athm_http.side_effect
+    sent = []
+
+    def reply(request, **kwargs):
+        if request.url.path.endswith(("/findPayment", "/searchTransaction")):
+            return ledger(request)
+        sent.append(json.loads(request.content)["amount"])
+        provider["totalRefundedAmount"] += 1
+        return refund_response(provider, 1, provider["totalRefundedAmount"])
+
+    athm_http.side_effect = reply
+    for key in ("return-1", "return-2"):
+        PaymentService.refund(payment, Decimal("1"), idempotency_key=key)
+        payment.refresh_from_db()
+        with pytest.raises(ValueError):
+            PaymentService.refund(payment, Decimal("1"), idempotency_key=key)
+    assert sent == ["1.00", "1.00"]
+    assert payment.refunds.count() == 2 and payment.refundable_amount == 1
+    notice = {**refund_webhook_payload, "referenceTransactionId": "wrong", "total": 1}
+    assert (
+        client.post(
+            "/athm/webhook/", notice, content_type="application/json"
+        ).status_code
+        == 503
+    )
+    provider["totalRefundedAmount"] = 3
+    with pytest.raises(ValueError):
+        PaymentService.refund(payment)
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize(
+    "failure", ["lost", "wrong_total", "wrong_balance", "database"]
+)
+def test_unresolved_refund_blocks_all_retries(athm_http, provider, mocker, failure):
+    payment = Payment.objects.create(
+        ecommerce_id=provider["ecommerceId"],
+        total=3,
+        status="COMPLETED",
+        reference_number=provider["referenceNumber"],
+    )
+    payment.refresh_from_db()
+    with transaction.atomic(), pytest.raises(RuntimeError):
+        PaymentService.refund(payment)
+    result = refund_response(
+        {**provider, "total": 8 if failure == "wrong_total" else 3},
+        1,
+        7 if failure == "wrong_balance" else 1,
+    )
+    if failure == "database":
+        mocker.patch.object(
+            Refund.objects, "create", side_effect=IntegrityError("local write failed")
+        )
+    athm_http.reset_mock()
+    lookup = athm_http.side_effect
+    athm_http.side_effect = [
+        httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "data": {"ecommerceStatus": "COMPLETED", **provider},
+            },
+        ),
+        httpx.Response(200, json=[provider]),
+        httpx.ReadTimeout("lost") if failure == "lost" else result,
+    ]
+    with pytest.raises((IntegrityError, ATHMovilError)):
+        PaymentService.refund(payment, Decimal("1"), idempotency_key="return-1")
+    payment.refresh_from_db()
+    assert not payment.is_refundable and not payment.refunds.exists()
+    assert payment.operations.get(finished_at=None).amount == 1
+    with pytest.raises(ValueError):
+        PaymentService.refund(payment)
+    assert athm_http.call_count == 3
+    athm_http.side_effect = lookup
+    op = payment.operations.get()
+    with pytest.raises(ValueError):
+        PaymentService.reconcile_refund(op, outcome="completed")
+    provider["totalRefundedAmount"] = 1
+    PaymentService.reconcile_refund(op, outcome="completed")
+    payment.refresh_from_db()
+    assert payment.refundable_amount == 2
+    with pytest.raises(ValueError):
+        PaymentService.refund(payment, Decimal("1"), idempotency_key="return-1")
+    assert (
+        sum(c.args[0].url.path.endswith("/refund") for c in athm_http.call_args_list)
+        == 1
+    )

@@ -431,8 +431,8 @@ msgid "Yes, reprocess these webhooks"
 msgstr "Sí, reprocesar estos webhooks"
 
 #: django_athm/templates/django_athm/button.html:879
-msgid "Payment timed out. Please try again."
-msgstr "El pago expiró. Por favor intenta de nuevo."
+msgid "Payment status is unknown. Check ATH Móvil before trying again."
+msgstr "Se desconoce el estado del pago. Verifica en ATH Móvil antes de volver a intentarlo."
 
 #: django_athm/templates/django_athm/button.html:880
 msgid "Payment was cancelled."

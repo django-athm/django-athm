@@ -42,6 +42,7 @@ The `athm_button` template tag renders the ATH Móvil checkout button.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
+| `order_id` | str | UUID per render | Unique merchant order ID shared across page loads |
 | `subtotal` | Decimal | - | Subtotal before tax |
 | `tax` | Decimal | - | Tax amount |
 | `metadata_1` | str | "" | Custom metadata (max 40 chars) |
@@ -111,7 +112,9 @@ All endpoints under `django_athm:` namespace.
 | `/api/authorize/` | POST | Confirms payment |
 | `/api/cancel/` | POST | Cancels pending payment |
 
-Initiation, authorization and cancellation require CSRF protection. Use the session that initiated checkout, and poll status until it returns `CONFIRM` before requesting authorization. An early authorization request returns HTTP 409. A failed cancellation leaves the session token available for another attempt.
+Render the button with a request and a server-side session. The template signs the order for ten minutes and binds it to the session. Pass an immutable, globally unique `order_id` for each order. The default treats each new render as a separate purchase. Keep checkout pages out of shared caches.
+
+Custom clients must send only `checkout` (the rendered `data-athm-checkout` value) and `phone_number` to initiation. Send the CSRF token on each checkout POST. Keep the original session for polling, authorization and cancellation. Wait for `CONFIRM` before authorizing. On timeout or HTTP 409, check status and [reconcile the operation](services.md#uncertain-outcomes) before any new attempt.
 
 ## Management Commands
 

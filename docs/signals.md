@@ -2,7 +2,9 @@
 
 Django signals notify your application of payment events. Use them to trigger business logic like confirmation emails, order status updates, or logging.
 
-Signals run after a webhook transaction commits. The first matching webhook can notify receivers even when the authorization or refund API already saved the record. Repeated deliveries of that event do not send another signal.
+Payment signals run after a verified webhook commits. The first matching webhook can notify receivers even if authorization already saved the payment. Repeated deliveries of that event do not send another signal.
+
+`refund_sent` runs after a successful local API refund commits. External refund notices update the verified balance only. A cumulative total cannot identify an individual refund.
 
 Django logs receiver exceptions via `send_robust()`. Processing remains committed. Keep handlers idempotent and arrange retries separately for critical work. Validate the order and transaction independently before shipping goods.
 

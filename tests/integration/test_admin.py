@@ -45,7 +45,9 @@ def test_view_only_staff_cannot_move_money_or_redirect_events(client, athm_http)
     athm_http.assert_not_called()
 
 
-def test_admin_retries_only_unmatched_refunds(admin_client, refund_webhook_payload):
+def test_admin_retries_only_unmatched_refunds(
+    admin_client, refund_webhook_payload, provider
+):
     for ref in ("first", "second"):
         payload = {**refund_webhook_payload, "referenceNumber": ref}
         response = admin_client.post(
@@ -65,15 +67,21 @@ def test_admin_retries_only_unmatched_refunds(admin_client, refund_webhook_paylo
         payment = Payment.objects.create(
             ecommerce_id=uuid4(), total=3, status="COMPLETED", reference_number=ref
         )
+        provider.update(referenceNumber=ref, totalRefundedAmount=3)
         assert admin_client.post(url, batch).status_code == 302
-        assert payment.refunds.get().reference_number == ref
+        payment.refresh_from_db()
+        assert payment.total_refunded_amount == 3
     assert admin_client.post(url, batch).status_code == 302
-    assert Refund.objects.count() == 2
+    assert not Refund.objects.exists()
     assert not WebhookEvent.objects.filter(processed=False).exists()
 
 
 def test_admin_replays_then_confirms_full_refund(
-    admin_client, payment_completed_webhook_payload, refund_webhook_payload, athm_http
+    admin_client,
+    payment_completed_webhook_payload,
+    refund_webhook_payload,
+    athm_http,
+    provider,
 ):
     event, _ = WebhookProcessor.store_event(
         payment_completed_webhook_payload, "127.0.0.1"
@@ -95,30 +103,49 @@ def test_admin_replays_then_confirms_full_refund(
     )
     assert str(payment.pk).encode() in preview.content
     assert str(pending.pk).encode() not in preview.content
+    athm_http.reset_mock()
+    assert admin_client.post(payments, {**post, "confirm": "yes"}).status_code == 403
+    post["confirm"] = preview.context["confirmation"]
+    pending.status = "COMPLETED"
+    pending.reference_number = "other"
+    pending.save()
+    admin_client.post(payments, {**post, "_selected_action": [payment.pk, pending.pk]})
+    Payment.objects.filter(pk=payment.pk).update(total_refunded_amount=1)
+    admin_client.post(payments, post)
     athm_http.assert_not_called()
-    post["confirm"] = "yes"
+    Payment.objects.filter(pk=payment.pk).update(total_refunded_amount=0)
     data = {
         "refund": {
             "status": "COMPLETED",
             "referenceNumber": "refunded",
+            "dailyTransactionId": "3",
             "refundedAmount": 3,
         },
         "originalTransaction": {
             "referenceNumber": payment.reference_number,
             "totalRefundedAmount": 3,
+            "total": 3,
+            "status": "COMPLETED",
         },
     }
     athm_http.side_effect = [
-        httpx.Response(200, json={"status": "error", "message": "rejected"}),
+        httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "data": {"ecommerceStatus": "COMPLETED", **provider},
+            },
+        ),
+        httpx.Response(200, json=[provider]),
         httpx.Response(200, json={"status": "success", "data": data}),
+        httpx.Response(200, json=[{**provider, "totalRefundedAmount": 3}]),
     ]
-    failure = admin_client.post(payments, post, follow=True)
-    assert b"1 refund(s) failed" in failure.content
-    payment.refresh_from_db()
-    assert payment.is_refundable and not Refund.objects.exists()
     assert admin_client.post(payments, post).status_code == 302
     sent = json.loads(athm_http.call_args.args[0].content)
     assert sent["referenceNumber"] == payment.reference_number
+    assert json.loads(athm_http.call_args.args[0].content)["amount"] == "3.00"
+    assert admin_client.post(payments, post).status_code == 302
+    assert athm_http.call_count == 3
     refund = payment.refunds.get()
     notification = {**refund_webhook_payload, "referenceNumber": "refunded"}
     response = admin_client.post(

@@ -27,15 +27,15 @@
             <tr>
                 <th>{% translate "Reference Number" %}</th>
                 <th>{% translate "Refundable Amount" %}</th>
-                <th>{% translate "Status" %}</th>
+                <th>{% translate "Total" %}</th>
             </tr>
         </thead>
         <tbody>
-        {% for payment in payments %}
+        {% for pk, reference, total, amount in payments %}
             <tr>
-                <td><strong>{{ payment.reference_number|default:payment.ecommerce_id }}</strong></td>
-                <td>${{ payment.refundable_amount }}</td>
-                <td>{{ payment.get_status_display }}</td>
+                <td><strong>{{ reference }}</strong></td>
+                <td>${{ amount }}</td>
+                <td>${{ total }}</td>
             </tr>
         {% endfor %}
         </tbody>
@@ -44,10 +44,10 @@
     <form method="post">
         {% csrf_token %}
         {% for obj in payments %}
-            <input type="hidden" name="{{ action_checkbox_name }}" value="{{ obj.pk }}">
+            <input type="hidden" name="{{ action_checkbox_name }}" value="{{ obj.0 }}">
         {% endfor %}
         <input type="hidden" name="action" value="refund_selected_payments">
-        <input type="hidden" name="confirm" value="yes">
+        <input type="hidden" name="confirm" value="{{ confirmation }}">
 
         <div class="submit-row">
             <input type="submit" value="{% translate 'Yes, refund these payments' %}" class="default">

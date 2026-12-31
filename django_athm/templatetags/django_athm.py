@@ -1,7 +1,9 @@
 import json
 import logging
+from uuid import uuid4
 
 from django import template
+from django.core import signing
 from django.core.serializers.json import DjangoJSONEncoder
 from django.urls import reverse
 
@@ -23,13 +25,19 @@ def athm_button(context, config):
     if total is None:
         raise ValueError("config must include 'total'")
 
-    subtotal = config.get("subtotal")
-    tax = config.get("tax")
-    metadata_1 = config.get("metadata_1", "")
-    metadata_2 = config.get("metadata_2", "")
-    items = config.get("items")
-    success_url = config.get("success_url", "")
-    failure_url = config.get("failure_url", "")
+    session = context.request.session
+    nonce = session.setdefault("athm_checkout", uuid4().hex)
+    details = {
+        k: config[k]
+        for k in ("total", "subtotal", "tax", "metadata_1", "metadata_2", "items")
+        if k in config
+    }
+    details["order_id"] = str(config.get("order_id", uuid4()))
+    checkout = signing.dumps(
+        json.loads(json.dumps(details, cls=DjangoJSONEncoder)),
+        salt=f"athm.checkout.{nonce}",
+        compress=True,
+    )
 
     theme = config.get("theme") or BUTTON_COLOR_DEFAULT
     if theme not in BUTTON_VALID_THEMES:
@@ -50,14 +58,9 @@ def athm_button(context, config):
     csrf_token = context.get("csrf_token", "")
 
     return {
-        "total": str(total),
-        "subtotal": str(subtotal) if subtotal is not None else "",
-        "tax": str(tax) if tax is not None else "",
-        "metadata_1": metadata_1[:40] if metadata_1 else "",
-        "metadata_2": metadata_2[:40] if metadata_2 else "",
-        "items_json": json.dumps(items, cls=DjangoJSONEncoder) if items else "[]",
-        "success_url": success_url,
-        "failure_url": failure_url,
+        "checkout": checkout,
+        "success_url": config.get("success_url", ""),
+        "failure_url": config.get("failure_url", ""),
         "theme": theme,
         "language": language,
         "poll_interval": 5,

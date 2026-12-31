@@ -14,11 +14,13 @@ def test_mobile_checkout(live_server, athm_http):
         httpx.Response(200, json={"status": "success", "data": data})
         for data in [
             {"ecommerceId": pk, "auth_token": "private"},
-            {"ecommerceId": pk, "ecommerceStatus": "CONFIRM"},
+            {"ecommerceId": pk, "ecommerceStatus": "CONFIRM", "total": 25},
+            {"ecommerceId": pk, "ecommerceStatus": "CONFIRM", "total": 25},
             {
                 "ecommerceId": pk,
                 "ecommerceStatus": "COMPLETED",
                 "referenceNumber": "paid-25",
+                "total": 25,
             },
         ]
     ]
@@ -34,7 +36,7 @@ def test_mobile_checkout(live_server, athm_http):
 
     assert [
         call.args[0].url.path.split("/")[-1] for call in athm_http.call_args_list
-    ] == ["payment", "findPayment", "authorization"]
+    ] == ["payment", "findPayment", "findPayment", "authorization"]
     payment = Payment.objects.get(pk=pk)
     assert payment.is_successful and payment.total == 25
     assert payment.reference_number == "paid-25"

@@ -47,7 +47,7 @@ class Status(models.TextChoices):
 
 ```python
 payment.is_successful      # True if COMPLETED
-payment.is_refundable      # True if completed with refundable amount
+payment.is_refundable      # Requires verified checkout eligibility and no pending operation
 payment.refundable_amount  # Decimal amount available for refund
 ```
 
@@ -58,13 +58,6 @@ from django_athm.models import Payment
 
 # Completed payments
 Payment.objects.filter(status=Payment.Status.COMPLETED)
-
-# Refundable payments
-from django.db.models import F
-Payment.objects.filter(
-    status=Payment.Status.COMPLETED,
-    total__gt=F("total_refunded_amount")
-)
 
 # Payment with refunds
 payment = Payment.objects.prefetch_related("refunds").get(ecommerce_id=uuid)
@@ -87,7 +80,7 @@ Refund for a payment.
 |-------|------|-------------|
 | `id` | UUID | Primary key |
 | `payment` | ForeignKey | Related Payment |
-| `reference_number` | str | Unique refund reference |
+| `reference_number` | str | Provider reference, potentially shared by partial refunds |
 | `daily_transaction_id` | str | ATH Móvil daily transaction ID |
 | `amount` | Decimal | Refund amount |
 | `message` | str | Refund message (max 50 chars) |

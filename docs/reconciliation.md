@@ -41,7 +41,7 @@ python manage.py athm_sync --from-date 2025-01-01 --to-date 2025-01-31 --dry-run
    - **Complete payment**: Skips (already synced)
 4. Creates/updates `Client` records based on phone numbers
 
-The command treats the date range as inclusive merchant-local days. Naive transaction timestamps use Puerto Rico time (UTC−04:00). It preserves references exactly, including whitespace. New records receive a local UUID because the report lacks a checkout ID.
+The command treats the date range as inclusive merchant-local days. Naive transaction timestamps use Puerto Rico time (UTC−04:00). It preserves references exactly, including whitespace. New records receive a temporary local UUID because the report lacks a checkout ID. These `report_only` records cannot be refunded. A verified checkout with the same reference and total replaces the temporary row. Keep application foreign keys on the real checkout.
 
 If a total conflicts with an existing payment, the row is left unchanged. The command continues processing other rows and exits with an error so scheduled jobs can detect the failure.
 
@@ -66,4 +66,4 @@ For production, schedule daily sync via cron or task queue:
 ```
 
 !!! note
-    Webhooks are the primary data source. Use `athm_sync` as a backup for missed webhooks, not as the primary sync mechanism.
+    A report can raise the known refunded balance. It never clears an unresolved refund. See [reconciliation after a timeout](services.md#uncertain-outcomes).

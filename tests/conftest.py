@@ -22,3 +22,28 @@ def athm_http(mocker):
     return mocker.patch.object(
         httpx.Client, "send", side_effect=AssertionError("Unexpected network request")
     )
+
+
+@pytest.fixture
+def provider(athm_http, payment_completed_webhook_payload):
+    row = {**payment_completed_webhook_payload, "phoneNumber": "(787) 555-1234"}
+
+    def reply(request, **kwargs):
+        if request.method == "GET":
+            return httpx.Response(200, json=[row])
+        if request.url.path.endswith("/searchTransaction"):
+            assert (
+                json.loads(request.content)["referenceNumber"] == row["referenceNumber"]
+            )
+            return httpx.Response(200, json=[row])
+        assert request.url.path.endswith("/findPayment")
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "data": {"ecommerceStatus": row["status"], **row},
+            },
+        )
+
+    athm_http.side_effect = reply
+    return row

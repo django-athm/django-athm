@@ -9,6 +9,7 @@ from django.db import transaction
 
 from django_athm.models import Payment
 from django_athm.services import ClientService, PaymentService
+from django_athm.services.payment_service import validate_balance
 from django_athm.utils import transaction_time
 
 logger = logging.getLogger(__name__)
@@ -71,6 +72,10 @@ class Command(BaseCommand):
     @staticmethod
     @transaction.atomic
     def _sync(row: TransactionRecord, dry_run: bool) -> str:
+        validate_balance(
+            row.total,
+            row.total_refunded_amount if row.total_refunded_amount is not None else 0,
+        )
         payment = (
             Payment.objects.select_for_update()
             .filter(reference_number=row.reference_number)
@@ -109,6 +114,7 @@ class Command(BaseCommand):
             else:
                 Payment.objects.create(
                     ecommerce_id=uuid.uuid4(),
+                    report_only=True,
                     reference_number=row.reference_number,
                     total=row.total,
                     subtotal=row.subtotal or 0,

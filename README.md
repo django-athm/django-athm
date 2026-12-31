@@ -16,7 +16,7 @@ _See this README in spanish: [README_ES.md](/README_ES.md)_
 
 ## Main Purpose
 
-**Webhook-driven payment and refund synchronization**. ATH Móvil sends definitive transaction data via webhooks, providing complete audit trails with fees, net amounts, and customer information.
+The checkout uses a server-signed order. Webhooks trigger verification against ATH Móvil before payment records change. Refunds require a matching merchant balance.
 
 ## Features
 
@@ -76,7 +76,7 @@ python manage.py migrate django_athm
 
 The optional checkout button needs server-side sessions, CSRF protection and Django static files. Run `python manage.py collectstatic` when deploying. Use GNU gettext to compile translations when building from source.
 
-**Before fulfilling an order**, verify its reference, status and total against ATH Móvil and your server-side order. Customers can modify browser values. Evertec documents no webhook signature, so a callback or redirect alone cannot prove payment.
+**Before fulfilling an order**, verify its reference, status and total against ATH Móvil and your server-side order. Set a stable, unique `order_id` in the button configuration to prevent duplicate requests across page loads. Evertec documents no webhook signature, so a callback or redirect alone cannot prove payment.
 
 ## Quick Start (using bundled `templatetag`)
 
@@ -127,11 +127,7 @@ def handle_payment_completed(sender, payment, **kwargs):
 
 ### Webhook-Driven Synchronization
 
-Webhooks provide definitive transaction data with idempotency guarantees:
-
-```
-ATH Móvil webhook -> Idempotent processing -> Payment/Refund sync -> Django signals
-```
+A completion notice triggers a checkout lookup and a merchant transaction search. A refund notice refreshes the cumulative balance. See [payment operations and recovery](docs/services.md) before enabling refunds.
 
 ### Optional Modal Payment Flow
 
@@ -257,7 +253,7 @@ from django_athm.signals import (
     payment_completed,  # Payment successful (webhook)
     payment_cancelled,  # Payment cancelled (webhook)
     payment_expired,    # Payment expired (webhook)
-    refund_sent,        # Refund processed (webhook)
+    refund_sent,        # Refund confirmed by the API
 )
 ```
 

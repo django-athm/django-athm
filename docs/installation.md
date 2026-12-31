@@ -61,6 +61,12 @@ Create the database tables:
 python manage.py migrate django_athm
 ```
 
+## Upgrading from 1.x
+
+Drain old workers before enabling the new checkout. Apply migration `0003_payment_operations` and deploy the matching templates and static files together. Old unsigned initiation payloads will be rejected. [Custom integrations](services.md) need an order ID for initiation and a stable key for each partial refund.
+
+The migration cannot identify requests that timed out before the operation log existed. Reconcile those against ATH Business first. It also cannot distinguish legacy report-generated IDs from real checkouts. Verify any conflicting reference with the merchant before correcting historical records. Never mark an actual checkout as a temporary report entry.
+
 ## Install Webhook URL
 
 Register your webhook URL with ATH Móvil. See [Webhooks](webhooks.md) for details.

@@ -24,7 +24,7 @@ View and search payment records.
 2. Choose **Refund selected payments** from the action dropdown
 3. Confirm the refund
 
-Only completed payments with refundable amounts can be refunded.
+The confirmation expires in five minutes. It binds the operator, payment IDs, references, totals and balances. Each payment is processed separately. Check [unresolved operations](services.md#uncertain-outcomes) before resubmitting a batch.
 
 ## Refunds
 

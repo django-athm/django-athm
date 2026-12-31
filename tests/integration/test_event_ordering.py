@@ -20,6 +20,7 @@ def deliver(client, payload):
 )
 def test_terminal_transitions(
     client,
+    provider,
     status,
     expected,
     signal,
@@ -28,6 +29,7 @@ def test_terminal_transitions(
     django_capture_on_commit_callbacks,
 ):
     payload = payment_completed_webhook_payload
+    provider["status"] = "CANCEL"
     notice = {**payload, "status": status}
     sent = mocker.spy(signal, "send_robust")
     with django_capture_on_commit_callbacks(execute=True):
@@ -38,13 +40,14 @@ def test_terminal_transitions(
     assert payment.status == expected
     sent.assert_called_once_with(sender=Payment, payment=payment)
 
+    provider["status"] = "COMPLETED"
     deliver(client, payload)
     payment.refresh_from_db()
     assert payment.status == Payment.Status.COMPLETED
 
 
 def test_late_cancel_cannot_reverse_completion(
-    client, payment_completed_webhook_payload
+    client, provider, payment_completed_webhook_payload
 ):
     for status in ("COMPLETED", "CANCEL", "expired"):
         deliver(client, {**payment_completed_webhook_payload, "status": status})
@@ -52,7 +55,7 @@ def test_late_cancel_cannot_reverse_completion(
 
 
 def test_non_checkout_events_are_recorded_without_orders(
-    client, payment_completed_webhook_payload
+    client, provider, payment_completed_webhook_payload
 ):
     for kind in ("simulated", "payment", "donation"):
         deliver(client, {**payment_completed_webhook_payload, "transactionType": kind})
@@ -72,7 +75,7 @@ def test_non_checkout_events_are_recorded_without_orders(
 
 
 def test_invalid_delivery_does_not_reserve_an_order_key(
-    client, payment_completed_webhook_payload
+    client, provider, payment_completed_webhook_payload
 ):
     payload = {**payment_completed_webhook_payload, "phoneNumber": 0}
     for invalid in (
@@ -82,6 +85,7 @@ def test_invalid_delivery_does_not_reserve_an_order_key(
     ):
         deliver(client, invalid)
     assert not WebhookEvent.objects.exists()
+    provider["phoneNumber"] = None
     deliver(client, payload)
     payment = WebhookEvent.objects.get().payment
     assert payment.is_successful and payment.client_id is None

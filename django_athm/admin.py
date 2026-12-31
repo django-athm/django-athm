@@ -1,12 +1,15 @@
 import json
 import logging
+from uuid import uuid4
 
 from athm.exceptions import ATHMovilError
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin import helpers
 from django.contrib.admin.utils import flatten_fieldsets
+from django.core import signing
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Count, QuerySet
 from django.http import HttpRequest, HttpResponseRedirect
 from django.template.response import TemplateResponse
@@ -70,6 +73,7 @@ class PaymentAdmin(ReadOnlyAdmin):
             {
                 "fields": (
                     "ecommerce_id",
+                    "report_only",
                     "reference_number",
                     "daily_transaction_id",
                     "status",
@@ -172,19 +176,45 @@ class PaymentAdmin(ReadOnlyAdmin):
         )
         return format_html("<ul>{}</ul>", list_items)
 
+    @transaction.non_atomic_requests
+    def changelist_view(self, request, extra_context=None):
+        return super().changelist_view(request, extra_context)
+
     @admin.action(
         permissions=["operate"], description=_("Refund selected payments (full refund)")
     )
     def refund_selected_payments(
         self, request: HttpRequest, queryset: QuerySet[Payment]
     ) -> TemplateResponse | None:
-        refundable = [p for p in queryset if p.is_refundable]
-
-        if request.POST.get("confirm"):
+        refundable = [p for p in queryset.order_by("pk") if p.is_refundable]
+        snapshot = [
+            [
+                str(p.pk),
+                p.reference_number,
+                str(p.total),
+                str(p.total - p.total_refunded_amount),
+            ]
+            for p in refundable
+        ]
+        salt = f"athm.refund.{request.user.pk}"
+        if "confirm" in request.POST:
+            try:
+                batch, approved = signing.loads(
+                    request.POST["confirm"], salt=salt, max_age=300
+                )
+            except signing.BadSignature as exc:
+                raise PermissionDenied from exc
+            if approved != snapshot:
+                self.message_user(
+                    request,
+                    "Selection or balance changed. Review the refunds again.",
+                    messages.ERROR,
+                )
+                return None
             success, errors = 0, 0
             for payment in refundable:
                 try:
-                    PaymentService.refund(payment)
+                    PaymentService.refund(payment, idempotency_key=batch)
                     success += 1
                 except Exception as exc:
                     logger.error(
@@ -200,7 +230,9 @@ class PaymentAdmin(ReadOnlyAdmin):
                 )
             if errors:
                 self.message_user(
-                    request, f"{errors} refund(s) failed.", messages.ERROR
+                    request,
+                    f"Check {errors} unconfirmed refund(s) in ATH Business before retrying.",
+                    messages.ERROR,
                 )
             return None
 
@@ -210,7 +242,10 @@ class PaymentAdmin(ReadOnlyAdmin):
             {
                 **self.admin_site.each_context(request),
                 "title": _("Confirm refund"),
-                "payments": refundable,
+                "payments": snapshot,
+                "confirmation": signing.dumps(
+                    [uuid4().hex, snapshot], salt=salt, compress=True
+                ),
                 "opts": self.model._meta,
                 "action_checkbox_name": helpers.ACTION_CHECKBOX_NAME,
             },
