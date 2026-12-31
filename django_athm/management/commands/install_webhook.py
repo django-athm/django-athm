@@ -1,3 +1,4 @@
+from athm.exceptions import ATHMovilError
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 
@@ -16,23 +17,14 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        url = options.get("url")
-
-        if not url:
-            try:
-                url = get_webhook_url(request=None)
-                self.stdout.write(f"Using: {url}")
-            except ValidationError as e:
-                raise CommandError(str(e)) from e
-
         try:
-            url = validate_webhook_url(url)
-        except ValidationError as e:
-            raise CommandError(f"Invalid URL: {e}") from e
+            url = validate_webhook_url(options["url"] or get_webhook_url())
+        except ValidationError as exc:
+            raise CommandError(str(exc)) from exc
 
         try:
             with PaymentService.get_client() as client:
                 client.subscribe_webhook(listener_url=url)
-            self.stdout.write(self.style.SUCCESS(f"Installed: {url}"))
-        except Exception as e:
-            raise CommandError(f"Failed: {e}") from e
+        except ATHMovilError as exc:
+            raise CommandError("Failed to install webhook") from exc
+        self.stdout.write(self.style.SUCCESS(f"Installed: {url}"))

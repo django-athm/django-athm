@@ -12,14 +12,18 @@ pytestmark = pytest.mark.django_db
 JSON = "application/json"
 
 
+def bind_checkout(client, pk):
+    session = client.session
+    key = f"athm_auth_{pk}"
+    session[key] = "secret"
+    session.save()
+    return key
+
+
 def test_deploy_check_warns_when_checkout_tokens_would_reach_the_browser(settings):
     def warnings():
-        return {
-            issue.id
-            for issue in run_checks(
-                tags=[Tags.security], include_deployment_checks=True
-            )
-        }
+        checks = run_checks(tags=[Tags.security], include_deployment_checks=True)
+        return {issue.id for issue in checks}
 
     assert "django_athm.W001" not in warnings()
     settings.SESSION_ENGINE = "django.contrib.sessions.backends.signed_cookies"
@@ -28,9 +32,7 @@ def test_deploy_check_warns_when_checkout_tokens_would_reach_the_browser(setting
 
 def test_stale_checkout_links_cannot_reach_the_provider(client, athm_http):
     pk = str(uuid4())
-    session = client.session
-    session[f"athm_auth_{pk}"] = "orphaned"
-    session.save()
+    bind_checkout(client, pk)
     for key, status in [("invalid", 400), (pk, 404)]:
         data = {"ecommerce_id": key}
         assert client.get("/athm/api/status/", data).status_code == status
@@ -124,10 +126,7 @@ def test_failed_authorization_preserves_confirmation_and_session(client, athm_ht
         ecommerce_id=uuid4(), total=3, status=Payment.Status.CONFIRM
     )
     pk = str(payment.pk)
-    session = client.session
-    key = f"athm_auth_{pk}"
-    session[key] = "secret"
-    session.save()
+    key = bind_checkout(client, pk)
     data = {"ecommerce_id": pk}
 
     def success(result):
@@ -167,19 +166,21 @@ def test_webhook_wins_race_with_browser_cancel(
     client, athm_http, payment_completed_webhook_payload
 ):
     pk = payment_completed_webhook_payload["ecommerceId"]
-    payment = Payment.objects.create(ecommerce_id=pk, total=3)
-    session = client.session
-    session[f"athm_auth_{pk}"] = "secret"
-    session.save()
+    Payment.objects.create(ecommerce_id=pk, total=3)
+    bind_checkout(client, pk)
     data = {"ecommerce_id": pk}
-    assert (
-        client.post(
+
+    def complete_during_cancel(request, **kwargs):
+        response = Client().post(
             "/athm/webhook/", payment_completed_webhook_payload, content_type=JSON
-        ).status_code
-        == 200
-    )
-    assert client.post("/athm/api/cancel/", data, content_type=JSON).status_code == 409
+        )
+        assert response.status_code == 200
+        return httpx.Response(200, json={"status": "success", "data": "Cancelled"})
+
+    athm_http.side_effect = complete_during_cancel
+    for _ in range(2):
+        assert (
+            client.post("/athm/api/cancel/", data, content_type=JSON).status_code == 409
+        )
     assert client.get("/athm/api/status/", data).json()["status"] == "COMPLETED"
-    payment.refresh_from_db()
-    assert payment.is_successful
-    athm_http.assert_not_called()
+    athm_http.assert_called_once()

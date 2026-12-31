@@ -171,8 +171,9 @@ def authorize(payment, token):
 
 @_session_payment
 def cancel(payment, token):
-    if payment.status == Payment.Status.COMPLETED:
-        return JsonResponse({"error": "Payment already completed"}, status=409)
     if payment.status not in Payment.TERMINAL_STATUSES:
         PaymentService.cancel(payment.pk)
+        payment.refresh_from_db(fields=["status"])
+    if payment.is_successful:
+        return JsonResponse({"error": "Payment already completed"}, status=409)
     return JsonResponse({"status": "cancelled"})

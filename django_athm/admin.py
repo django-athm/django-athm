@@ -1,9 +1,11 @@
 import json
 import logging
 
+from athm.exceptions import ATHMovilError
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin import helpers
+from django.contrib.admin.utils import flatten_fieldsets
 from django.core.exceptions import PermissionDenied
 from django.db.models import Count, QuerySet
 from django.http import HttpRequest, HttpResponseRedirect
@@ -97,7 +99,7 @@ class PaymentAdmin(ReadOnlyAdmin):
             _("Customer & Business Information"),
             {
                 "fields": (
-                    "client_link",
+                    "client",
                     "customer_name",
                     "customer_phone",
                     "customer_email",
@@ -121,32 +123,7 @@ class PaymentAdmin(ReadOnlyAdmin):
         ),
     )
 
-    readonly_fields = (
-        "ecommerce_id",
-        "reference_number",
-        "daily_transaction_id",
-        "status",
-        "transaction_date",
-        "created_at",
-        "updated_at",
-        "total",
-        "subtotal",
-        "tax",
-        "fee",
-        "net_amount",
-        "total_refunded_amount",
-        "client_link",
-        "customer_name",
-        "customer_phone",
-        "customer_email",
-        "business_name",
-        "metadata_1",
-        "metadata_2",
-        "message",
-        "display_is_refundable",
-        "display_refundable_amount",
-        "webhooks_timeline",
-    )
+    readonly_fields = tuple(flatten_fieldsets(fieldsets))
 
     actions = ["refund_selected_payments"]
 
@@ -180,34 +157,20 @@ class PaymentAdmin(ReadOnlyAdmin):
         if not webhooks:
             return _("No webhook events")
 
-        items = []
-        for webhook in webhooks:
-            url = reverse("admin:django_athm_webhookevent_change", args=[webhook.pk])
-
-            status = _("Processed") if webhook.processed else _("Pending")
-
-            items.append(
-                (
-                    url,
-                    webhook.get_event_type_display(),
-                    status,
-                    webhook.created_at.strftime("%Y-%m-%d %H:%M"),
-                )
-            )
-
         list_items = format_html_join(
             "",
             '<li><a href="{}">{}</a> ({}) - {}</li>',
-            items,
+            (
+                (
+                    reverse("admin:django_athm_webhookevent_change", args=[event.pk]),
+                    event.get_event_type_display(),
+                    _("Processed") if event.processed else _("Pending"),
+                    event.created_at.strftime("%Y-%m-%d %H:%M"),
+                )
+                for event in webhooks
+            ),
         )
         return format_html("<ul>{}</ul>", list_items)
-
-    @admin.display(description=_("Client"))
-    def client_link(self, obj: Payment) -> str:
-        if obj.client:
-            url = reverse("admin:django_athm_client_change", args=[obj.client.pk])
-            return format_html('<a href="{}">{}</a>', url, obj.client)
-        return "-"
 
     @admin.action(
         permissions=["operate"], description=_("Refund selected payments (full refund)")
@@ -223,8 +186,13 @@ class PaymentAdmin(ReadOnlyAdmin):
                 try:
                     PaymentService.refund(payment)
                     success += 1
-                except Exception as e:
-                    logger.exception("[django-athm] Refund failed: %s", e)
+                except Exception as exc:
+                    logger.error(
+                        "Refund failed for payment %s (%s)",
+                        payment.pk,
+                        type(exc).__name__,
+                        exc_info=not isinstance(exc, ATHMovilError),
+                    )
                     errors += 1
             if success:
                 self.message_user(
@@ -243,7 +211,6 @@ class PaymentAdmin(ReadOnlyAdmin):
                 **self.admin_site.each_context(request),
                 "title": _("Confirm refund"),
                 "payments": refundable,
-                "queryset": queryset,
                 "opts": self.model._meta,
                 "action_checkbox_name": helpers.ACTION_CHECKBOX_NAME,
             },
@@ -296,7 +263,7 @@ class RefundAdmin(ReadOnlyAdmin):
             _("Customer Information"),
             {
                 "fields": (
-                    "client_link",
+                    "client",
                     "customer_name",
                     "customer_phone",
                     "customer_email",
@@ -309,41 +276,29 @@ class RefundAdmin(ReadOnlyAdmin):
         ),
     )
 
-    readonly_fields = (
-        "id",
-        "payment",
-        "reference_number",
-        "daily_transaction_id",
-        "amount",
-        "status",
-        "message",
-        "client_link",
-        "customer_name",
-        "customer_phone",
-        "customer_email",
-        "transaction_date",
-        "created_at",
-    )
+    readonly_fields = tuple(flatten_fieldsets(fieldsets))
 
     @admin.display(description=_("Payment"))
     def payment_link(self, obj: Refund) -> str:
         url = reverse("admin:django_athm_payment_change", args=[obj.payment_id])
         return format_html('<a href="{}">{}</a>', url, obj.payment)
 
-    @admin.display(description=_("Client"))
-    def client_link(self, obj: Refund) -> str:
-        if obj.client:
-            url = reverse("admin:django_athm_client_change", args=[obj.client.pk])
-            return format_html('<a href="{}">{}</a>', url, obj.client)
-        return "-"
-
     @admin.display(description=_("Amount"))
     def display_amount_with_currency(self, obj: Refund) -> str:
         return f"${obj.amount:.2f}"
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[Refund]:
-        qs = super().get_queryset(request)
-        return qs.select_related("payment", "client")
+        return super().get_queryset(request).select_related("payment", "client")
+
+
+class WebhookURLForm(forms.Form):
+    url = forms.URLField(
+        label=_("Webhook URL"),
+        help_text=_("Auto-detected from current request. Must use HTTPS."),
+        assume_scheme="https",
+        validators=[validate_webhook_url],
+        widget=forms.URLInput(attrs={"class": "vURLField", "size": "80"}),
+    )
 
 
 @admin.register(WebhookEvent)
@@ -351,7 +306,7 @@ class WebhookEventAdmin(ReadOnlyAdmin):
     list_display = (
         "id",
         "event_type",
-        "display_processed_icon",
+        "processed",
         "payment_link",
         "refund_link",
         "remote_ip",
@@ -399,24 +354,9 @@ class WebhookEventAdmin(ReadOnlyAdmin):
         ),
     )
 
-    readonly_fields = (
-        "id",
-        "idempotency_key",
-        "event_type",
-        "remote_ip",
-        "payload_display",
-        "processed",
-        "payment",
-        "refund",
-        "created_at",
-        "updated_at",
-    )
+    readonly_fields = tuple(flatten_fieldsets(fieldsets))
 
     actions = ["reprocess_events"]
-
-    @admin.display(description=_("Processed"), boolean=True)
-    def display_processed_icon(self, obj: WebhookEvent) -> bool:
-        return obj.processed
 
     @admin.display(description=_("Payment"))
     def payment_link(self, obj: WebhookEvent) -> str:
@@ -448,7 +388,7 @@ class WebhookEventAdmin(ReadOnlyAdmin):
     ) -> TemplateResponse | None:
         unprocessed = queryset.filter(processed=False)
 
-        if not unprocessed.exists():
+        if not unprocessed:
             self.message_user(
                 request, _("No unprocessed events selected."), messages.INFO
             )
@@ -462,63 +402,42 @@ class WebhookEventAdmin(ReadOnlyAdmin):
                     **self.admin_site.each_context(request),
                     "title": _("Confirm reprocessing"),
                     "webhooks": unprocessed,
-                    "queryset": queryset,
                     "opts": self.model._meta,
                     "action_checkbox_name": helpers.ACTION_CHECKBOX_NAME,
                 },
             )
 
-        processed_count = 0
-        error_count = 0
-
+        errors = 0
         for event in unprocessed:
             try:
                 WebhookProcessor.process(event)
-                processed_count += 1
-                logger.info(
-                    "[django-athm] Admin reprocessed webhook event %s", event.id
-                )
-            except Exception as e:
-                logger.exception(
-                    "[django-athm] Reprocess failed for event %s: %s", event.id, e
-                )
-                error_count += 1
+            except Exception:
+                logger.exception("Could not reprocess webhook %s", event.pk)
+                errors += 1
 
-        if error_count == 0:
-            self.message_user(
-                request,
-                _(f"Successfully reprocessed {processed_count} events."),
-                messages.SUCCESS,
-            )
-        elif processed_count == 0:
-            self.message_user(
-                request,
-                _(f"Failed to reprocess: {error_count} errors."),
-                messages.ERROR,
-            )
-        else:
-            self.message_user(
-                request,
-                _(f"Reprocessed {processed_count} events with {error_count} errors."),
-                messages.WARNING,
-            )
-
-        return None
+        processed = len(unprocessed) - errors
+        level = messages.SUCCESS
+        if errors:
+            level = messages.WARNING if processed else messages.ERROR
+        self.message_user(
+            request,
+            _("Reprocessed %(processed)d events with %(errors)d errors.")
+            % {"processed": processed, "errors": errors},
+            level,
+        )
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[WebhookEvent]:
-        qs = super().get_queryset(request)
-        return qs.select_related("payment", "refund")
+        return super().get_queryset(request).select_related("payment", "refund")
 
     def get_urls(self):
-        urls = super().get_urls()
-        custom_urls = [
+        return [
             path(
                 "install-webhooks/",
                 self.admin_site.admin_view(self.install_webhooks_view),
                 name="django_athm_webhookevent_install_webhooks",
             ),
+            *super().get_urls(),
         ]
-        return custom_urls + urls
 
     def install_webhooks_view(
         self, request: HttpRequest
@@ -526,39 +445,23 @@ class WebhookEventAdmin(ReadOnlyAdmin):
         if not self.has_operate_permission(request):
             raise PermissionDenied
 
-        class WebhookURLForm(forms.Form):
-            url = forms.URLField(
-                label=_("Webhook URL"),
-                help_text=_("Auto-detected from current request. Must use HTTPS."),
-                assume_scheme="https",
-                widget=forms.URLInput(
-                    attrs={
-                        "class": "vURLField",
-                        "size": "80",
-                    }
-                ),
-            )
-
-            def clean_url(self):
-                return validate_webhook_url(self.cleaned_data["url"])
-
-        if request.method == "POST":
-            form = WebhookURLForm(request.POST)
-            if form.is_valid():
-                try:
-                    with PaymentService.get_client() as client:
-                        client.subscribe_webhook(listener_url=form.cleaned_data["url"])
-                    self.message_user(request, _("Webhook installed"), messages.SUCCESS)
-                    return HttpResponseRedirect(
-                        reverse("admin:django_athm_webhookevent_changelist")
-                    )
-                except Exception as e:
-                    logger.exception("[django-athm] Webhook install failed: %s", e)
-                    self.message_user(
-                        request, _("Webhook installation failed"), messages.ERROR
-                    )
-        else:
-            form = WebhookURLForm(initial={"url": get_webhook_url(request)})
+        form = WebhookURLForm(
+            request.POST if request.method == "POST" else None,
+            initial={"url": get_webhook_url(request)},
+        )
+        if form.is_valid():
+            try:
+                with PaymentService.get_client() as client:
+                    client.subscribe_webhook(listener_url=form.cleaned_data["url"])
+            except ATHMovilError:
+                self.message_user(
+                    request, _("Webhook installation failed"), messages.ERROR
+                )
+            else:
+                self.message_user(request, _("Webhook installed"), messages.SUCCESS)
+                return HttpResponseRedirect(
+                    reverse("admin:django_athm_webhookevent_changelist")
+                )
 
         return TemplateResponse(
             request,
@@ -608,16 +511,7 @@ class ClientAdmin(ReadOnlyAdmin):
         ),
     )
 
-    readonly_fields = (
-        "id",
-        "phone_number",
-        "name",
-        "email",
-        "created_at",
-        "updated_at",
-        "payment_count",
-        "refund_count",
-    )
+    readonly_fields = tuple(flatten_fieldsets(fieldsets))
 
     @admin.display(description=_("Payments"), ordering="_payments")
     def payment_count(self, obj: Client) -> int:
