@@ -5,8 +5,10 @@
 ### Required
 
 ```python
-DJANGO_ATHM_PUBLIC_TOKEN = "your-public-token"
-DJANGO_ATHM_PRIVATE_TOKEN = "your-private-token"
+import os
+
+DJANGO_ATHM_PUBLIC_TOKEN = os.environ["DJANGO_ATHM_PUBLIC_TOKEN"]
+DJANGO_ATHM_PRIVATE_TOKEN = os.environ["DJANGO_ATHM_PRIVATE_TOKEN"]
 ```
 
 Find your tokens in the ATH Móvil Business app under **Settings > Development > API Keys**.
@@ -46,7 +48,7 @@ The `athm_button` template tag renders the ATH Móvil checkout button.
 | `theme` | str | "btn" | "btn", "btn-dark", "btn-light" |
 | `lang` | str | "es" | "es" or "en" |
 | `success_url` | str | "" | Redirect URL on success |
-| `failure_url` | str | "" | Redirect URL on failure |
+| `failure_url` | str | "" | Destination when the customer clicks Try again after an error |
 
 ### Items
 
@@ -106,6 +108,8 @@ All endpoints under `django_athm:` namespace.
 | `/api/status/` | GET | Polls payment status |
 | `/api/authorize/` | POST | Confirms payment |
 | `/api/cancel/` | POST | Cancels pending payment |
+
+Initiation, authorization and cancellation require CSRF protection. Use the session that initiated checkout, and poll status until it returns `CONFIRM` before requesting authorization. An early authorization request returns HTTP 409. A failed cancellation leaves the session token available for another attempt.
 
 ## Management Commands
 

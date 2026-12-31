@@ -1,45 +1,11 @@
-from django.conf import settings as dj_settings
-from django.core.signals import setting_changed
-
-DEFAULTS = {
-    "PUBLIC_TOKEN": None,
-    "PRIVATE_TOKEN": None,
-    "WEBHOOK_URL": None,
-}
+from django.conf import settings as django_settings
 
 
 class Settings:
     def __getattr__(self, name):
-        if name not in DEFAULTS:
-            msg = "'%s' object has no attribute '%s'"
-            raise AttributeError(msg % (self.__class__.__name__, name))
-
-        value = self.get_setting(name)
-
-        # Cache the result
-        setattr(self, name, value)
-        return value
-
-    def get_setting(self, setting):
-        django_setting = f"DJANGO_ATHM_{setting}"
-        return getattr(dj_settings, django_setting, DEFAULTS[setting])
-
-    def change_setting(self, setting, value, enter, **kwargs):
-        if not setting.startswith("DJANGO_ATHM_"):
-            return
-
-        setting = setting.split("DJANGO_ATHM_")[1]  # strip 'DJANGO_ATHM_'
-
-        # ensure a valid app setting is being overridden
-        if setting not in DEFAULTS:
-            return
-
-        # if exiting, delete value to repopulate
-        if enter:
-            setattr(self, setting, value)
-        else:
-            delattr(self, setting)
+        if name not in {"PUBLIC_TOKEN", "PRIVATE_TOKEN", "WEBHOOK_URL"}:
+            raise AttributeError(name)
+        return getattr(django_settings, f"DJANGO_ATHM_{name}", None)
 
 
 settings = Settings()
-setting_changed.connect(settings.change_setting)

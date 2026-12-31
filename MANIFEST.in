@@ -1,3 +1,0 @@
-include CHANGELOG.md LICENSE README.md
-recursive-include django_athm *.py
-recursive-include docs *.md

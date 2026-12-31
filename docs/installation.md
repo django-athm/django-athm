@@ -11,19 +11,29 @@ pip install django-athm
 Add the package to `INSTALLED_APPS` and configure your ATH Móvil tokens:
 
 ```python
+import os
+
 INSTALLED_APPS = [
     # ...
     "django_athm",
 ]
 
-DJANGO_ATHM_PUBLIC_TOKEN = "your-public-token"
-DJANGO_ATHM_PRIVATE_TOKEN = "your-private-token"
+DJANGO_ATHM_PUBLIC_TOKEN = os.environ["DJANGO_ATHM_PUBLIC_TOKEN"]
+DJANGO_ATHM_PRIVATE_TOKEN = os.environ["DJANGO_ATHM_PRIVATE_TOKEN"]
 ```
 
 Find your tokens in the ATH Móvil Business app under **Settings > Development > API Keys**.
 
 !!! warning
     Never commit tokens to version control. Use environment variables or a secrets manager.
+
+## Checkout deployment
+
+The optional button uses Django sessions, CSRF middleware and static files. Use a server-side session backend. Signed cookie sessions expose the authorization token to the browser. Run `python manage.py check --deploy` against your production settings to check for this configuration.
+
+Enable `django.contrib.staticfiles`, set `STATIC_URL`, run `python manage.py collectstatic` and serve the collected assets. Allow the static origin in your Content Security Policy for scripts and styles. The button uses an external JavaScript module and a native HTML dialog.
+
+Use a database with row locking, such as PostgreSQL, when processing concurrent payments and refunds. SQLite does not enforce `select_for_update()`.
 
 ## Add URL Configuration
 

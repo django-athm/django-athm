@@ -2,6 +2,7 @@ import json
 import logging
 
 from django import template
+from django.core.serializers.json import DjangoJSONEncoder
 from django.urls import reverse
 
 from django_athm.constants import (
@@ -18,28 +19,6 @@ register = template.Library()
 
 @register.inclusion_tag("django_athm/button.html", takes_context=True)
 def athm_button(context, config):
-    """
-    Render an ATH Móvil payment button with modal.
-
-    Usage:
-        {% load django_athm %}
-        {% athm_button ATHM_CONFIG %}
-
-    Args:
-        config: Dict with payment config keys:
-            - total: Payment amount (required, 1.00-1500.00)
-            - subtotal: Optional subtotal for display
-            - tax: Optional tax amount
-            - metadata_1: Custom field (max 40 chars)
-            - metadata_2: Custom field (max 40 chars)
-            - items: List of item dicts
-            - theme: Button theme (btn, btn-dark, btn-light)
-            - lang: Language code (es, en)
-            - success_url: Redirect URL on success. Query params
-              `reference_number` and `ecommerce_id` are appended
-              automatically (e.g., "/thanks/" -> "/thanks/?reference_number=...&ecommerce_id=...")
-            - failure_url: Redirect URL on failure
-    """
     total = config.get("total")
     if total is None:
         raise ValueError("config must include 'total'")
@@ -72,11 +51,11 @@ def athm_button(context, config):
 
     return {
         "total": str(total),
-        "subtotal": str(subtotal) if subtotal else "",
-        "tax": str(tax) if tax else "",
+        "subtotal": str(subtotal) if subtotal is not None else "",
+        "tax": str(tax) if tax is not None else "",
         "metadata_1": metadata_1[:40] if metadata_1 else "",
         "metadata_2": metadata_2[:40] if metadata_2 else "",
-        "items_json": json.dumps(items) if items else "[]",
+        "items_json": json.dumps(items, cls=DjangoJSONEncoder) if items else "[]",
         "success_url": success_url,
         "failure_url": failure_url,
         "theme": theme,

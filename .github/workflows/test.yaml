@@ -5,50 +5,70 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  tox:
+  quality:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          checksum: 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
+          python-version: "3.15"
+      - run: uv audit --locked
+      - run: uv sync --locked --group browser --group postgres --group docs
+      - run: uv run --no-sync ruff check
+      - run: uv run --no-sync ruff format --check
+      - run: uv run --no-sync mkdocs build --strict
+      - run: uv run --no-sync python manage.py makemigrations --check --dry-run
+      - run: sudo apt-get install -y gettext
+      - run: uv run --no-sync python manage.py compilemessages -i .venv
+      - run: uv run --no-sync playwright install --with-deps --only-shell chromium
+      - run: uv run --no-sync pytest -W error --cov --cov-report=xml
+        env:
+          ATHM_TEST_POSTGRES: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: test
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        if: github.event_name == 'push'
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+  test:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ['3.10', '3.11', '3.12', '3.13']
-
+        python: ['3.12', '3.13', '3.14']
+        django: ['5.2', '6.0', '6.1']
+        include:
+          - python: '3.11'
+            django: '5.2'
+          - python: '3.15'
+            django: '6.1'
     steps:
-    - uses: actions/checkout@v4
-
-    - name: Install uv
-      uses: astral-sh/setup-uv@v7
-      with:
-        version: "latest"
-
-    - name: Cache uv dependencies
-      uses: actions/cache@v4
-      with:
-        path: ~/.cache/uv
-        key: ${{ runner.os }}-uv-${{ hashFiles('pyproject.toml') }}
-        restore-keys: |
-          ${{ runner.os }}-uv-
-
-    - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v5
-      with:
-        python-version: ${{ matrix.python-version }}
-
-    - name: Install dependencies
-      run: uv sync --all-extras --dev
-
-    - name: Compile translations
-      run: |
-        sudo apt-get install -y gettext
-        DJANGO_SETTINGS_MODULE=tests.settings uv run django-admin compilemessages --ignore=.tox --ignore=.venv
-
-    - name: Run Tox
-      run: uv run tox
-
-    - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v5
-      if: matrix.python-version == '3.12'
-      with:
-        files: coverage.xml
-        token: ${{ secrets.CODECOV_TOKEN }}
-        fail_ci_if_error: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          checksum: 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
+          python-version: ${{ matrix.python }}
+      - run: sudo apt-get install -y gettext
+      - run: uv run --locked python manage.py compilemessages -i .venv
+      - run: uv run --locked --with "Django==${{ matrix.django }}.*" python -m pytest -W error

@@ -41,22 +41,17 @@ python manage.py athm_sync --from-date 2025-01-01 --to-date 2025-01-31 --dry-run
    - **Complete payment**: Skips (already synced)
 4. Creates/updates `Client` records based on phone numbers
 
+The command treats the date range as inclusive merchant-local days. Naive transaction timestamps use Puerto Rico time (UTC−04:00). It preserves references exactly, including whitespace. New records receive a local UUID because the report lacks a checkout ID.
+
+If a total conflicts with an existing payment, the row is left unchanged. The command continues processing other rows and exits with an error so scheduled jobs can detect the failure.
+
 ## Example Output
 
 ```
-ATH Móvil Sync
-========================================
-Date range: 2025-01-01 to 2025-01-31
 Fetched 47 transactions
-
-Processing 42 eCommerce COMPLETED transactions
-
 Created: 3
 Updated: 5
 Skipped: 34
-Errors: 0
-
-Sync completed successfully.
 ```
 
 ## Scheduling Periodic Sync

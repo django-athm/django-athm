@@ -13,8 +13,8 @@ Django integration for ATH Móvil payments with webhook-driven synchronization.
 
 ## Requirements
 
-- Python 3.10 - 3.14
-- Django 5.1 - 6.0
+- Python 3.11 - 3.15
+- Django 5.2.20 - 6.1
 
 ## Quick Install
 
@@ -23,13 +23,15 @@ pip install django-athm
 ```
 
 ```python
+import os
+
 INSTALLED_APPS = [
     # ...
     "django_athm",
 ]
 
-DJANGO_ATHM_PUBLIC_TOKEN = "your-public-token"
-DJANGO_ATHM_PRIVATE_TOKEN = "your-private-token"
+DJANGO_ATHM_PUBLIC_TOKEN = os.environ["DJANGO_ATHM_PUBLIC_TOKEN"]
+DJANGO_ATHM_PRIVATE_TOKEN = os.environ["DJANGO_ATHM_PRIVATE_TOKEN"]
 ```
 
 ```bash

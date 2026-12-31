@@ -35,7 +35,7 @@ DJANGO_ATHM_WEBHOOK_URL = "https://yourdomain.com/athm/webhook/"
 
 ## Idempotency
 
-Each webhook event generates a deterministic idempotency key:
+The first 32 hexadecimal characters of each digest identify a delivery. The processor normalizes transaction types and statuses before computing the digest.
 
 | Event Type | Key Formula |
 |------------|-------------|
@@ -43,28 +43,32 @@ Each webhook event generates a deterministic idempotency key:
 | Refunds | `sha256(refund:referenceNumber)` |
 | Other | `sha256(transactionType:referenceNumber)` |
 
-A database unique constraint on `idempotency_key` ensures events are processed exactly once.
+Identical deliveries share a database row. When both IDs are missing, the key uses the sorted JSON payload. An expiration without an order ID is recorded without changing any payment.
+
+Malformed requests receive HTTP 200 without reserving a key. A failure while processing a stored event rolls back payment changes and returns HTTP 503. A repeat delivery or admin replay retries the original stored payload. If a refund arrives before its payment, replay it once the corresponding payment exists. Monitor unprocessed events because the provider may not retry.
+
+The webhook accepts anonymous POST requests even when `LoginRequiredMiddleware` is enabled. The recorded IP is the direct peer reported by Django. Configure trusted proxy handling at the server if needed.
+
+[Evertec's webhook specification](https://github.com/evertec/athmovil-webhooks) describes HTTPS delivery but provides no signature verification procedure. Verify the order, amount and payment status against merchant records before fulfillment.
 
 ## Custom Webhook Views
 
 To add custom logic before or after webhook processing:
 
 ```python
+from django.contrib.auth.decorators import login_not_required
+from django.db import transaction
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
 from django_athm.views import process_webhook_request
 
+@transaction.non_atomic_requests
+@login_not_required
 @csrf_exempt
+@require_POST
 def my_webhook(request):
-    # Pre-processing
-    log_webhook_received(request)
-
-    # Process webhook (idempotent)
-    response = process_webhook_request(request)
-
-    # Post-processing
-    send_slack_notification()
-
-    return response
+    # Apply any merchant-specific checks here.
+    return process_webhook_request(request)
 ```
 
 Register in `urls.py`:
@@ -76,9 +80,6 @@ urlpatterns = [
 ```
 
 Then install this URL with ATH Móvil instead of the default.
-
-!!! note
-    `process_webhook_request()` always returns HTTP 200, even on errors. This prevents webhook retries for non-recoverable errors.
 
 ## Event Types
 

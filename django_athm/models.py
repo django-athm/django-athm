@@ -13,16 +13,13 @@ class Payment(models.Model):
         CANCEL = "CANCEL", _("Cancelled")
         EXPIRED = "EXPIRED", _("Expired")
 
-    # Terminal statuses where no further state transitions are expected
     TERMINAL_STATUSES = (Status.COMPLETED, Status.CANCEL, Status.EXPIRED)
 
-    # Primary identifier from ATH Móvil
     ecommerce_id = models.UUIDField(
         primary_key=True,
         help_text=_("Unique ecommerce transaction identifier"),
     )
 
-    # Upstream transaction identifiers (populated on completion)
     reference_number = models.CharField(
         max_length=255,
         unique=True,
@@ -36,7 +33,6 @@ class Payment(models.Model):
         help_text=_("ATH Móvil daily transaction ID"),
     )
 
-    # Status and timing
     status = models.CharField(
         max_length=16,
         choices=Status.choices,
@@ -49,7 +45,6 @@ class Payment(models.Model):
         blank=True, null=True, help_text=_("Transaction completion date from ATH Móvil")
     )
 
-    # Monetary amounts (using DecimalField for precision)
     total = models.DecimalField(
         max_digits=10, decimal_places=2, help_text=_("Total transaction amount")
     )
@@ -84,7 +79,6 @@ class Payment(models.Model):
         help_text=_("Amount refunded"),
     )
 
-    # Customer information at the time of payment
     customer_name = models.CharField(
         max_length=255,
         blank=True,
@@ -109,7 +103,6 @@ class Payment(models.Model):
         help_text=_("Associated client record"),
     )
 
-    # Metadata
     metadata_1 = models.CharField(max_length=64, blank=True, null=True)
     metadata_2 = models.CharField(max_length=64, blank=True, null=True)
 
@@ -170,7 +163,6 @@ class Refund(models.Model):
 
     status = models.CharField(max_length=20, default="COMPLETED")
 
-    # Customer info at time of refund
     customer_name = models.CharField(max_length=255, blank=True)
     customer_phone = models.CharField(max_length=32, blank=True)
     customer_email = models.EmailField(blank=True)
@@ -194,10 +186,6 @@ class Refund(models.Model):
 
 
 class WebhookEvent(models.Model):
-    """
-    Tracks webhook events received from ATH Móvil.
-    """
-
     class Type(models.TextChoices):
         SIMULATED = "simulated", _("Payment Simulation")
         PAYMENT_RECEIVED = "payment", _("Payment Received")
@@ -210,10 +198,8 @@ class WebhookEvent(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4)
 
-    # Idempotency key derived from payload
     idempotency_key = models.CharField(max_length=64, unique=True, db_index=True)
 
-    # Event details
     event_type = models.CharField(
         max_length=64,
         choices=Type.choices,
@@ -221,20 +207,16 @@ class WebhookEvent(models.Model):
         help_text=_("Type of webhook event"),
     )
 
-    # Request metadata
     remote_ip = models.GenericIPAddressField(
         help_text=_("IP address of the webhook request")
     )
 
-    # The raw JSON payload
     payload = models.JSONField()
 
-    # Processing state
     processed = models.BooleanField(
         default=False, help_text=_("Whether the webhook was successfully processed")
     )
 
-    # Relationships
     payment = models.ForeignKey(
         Payment,
         on_delete=models.SET_NULL,
@@ -252,7 +234,6 @@ class WebhookEvent(models.Model):
         help_text=_("Associated refund for refund webhooks"),
     )
 
-    # Timestamps
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -274,13 +255,6 @@ class WebhookEvent(models.Model):
 
 
 class Client(models.Model):
-    """
-    ATH Movil customer record linked by phone number.
-
-    Represents a unique customer identified by their normalized phone number.
-    Name and email are updated with latest information from webhook events.
-    """
-
     id = models.UUIDField(primary_key=True, default=uuid.uuid4)
 
     phone_number = models.CharField(

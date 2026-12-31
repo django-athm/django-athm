@@ -47,10 +47,10 @@ status = PaymentService.find_status(ecommerce_id)
 
 ### authorize()
 
-Authorize a confirmed payment.
+Pass the server-side order total to reject a conflicting amount in the authorization response.
 
 ```python
-reference_number = PaymentService.authorize(ecommerce_id, auth_token)
+reference_number = PaymentService.authorize(ecommerce_id, auth_token, expected_total=order.total)
 ```
 
 **Returns**: Reference number string
@@ -133,7 +133,7 @@ for txn in transactions:
 
 **Returns**: List of transaction dicts
 
-Used internally by the `athm_sync` management command.
+The `athm_sync` command uses the same SDK report endpoint and consumes typed transaction records directly.
 
 ## WebhookProcessor
 
@@ -156,7 +156,7 @@ event, created = WebhookProcessor.store_event(payload, remote_ip)
 Process a validated webhook event. Safe to call multiple times due to idempotency.
 
 ```python
-WebhookProcessor.process(event, normalized_payload)
+WebhookProcessor.process(event)
 ```
 
 ### mark_processed()

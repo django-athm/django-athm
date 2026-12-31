@@ -3,9 +3,11 @@
 
 {% block object-tools-items %}
 {{ block.super }}
+{% if perms.django_athm.change_webhookevent %}
 <li>
     <a href="{% url 'admin:django_athm_webhookevent_install_webhooks' %}">
         {% translate "Install Webhooks" %}
     </a>
 </li>
+{% endif %}
 {% endblock %}

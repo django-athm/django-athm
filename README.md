@@ -29,8 +29,8 @@ _See this README in spanish: [README_ES.md](/README_ES.md)_
 
 ## Requirements
 
-- Python 3.10 - 3.14
-- Django 5.1 - 6.0
+- Python 3.11 - 3.15
+- Django 5.2.20 - 6.1
 
 ## Installation
 
@@ -47,11 +47,13 @@ INSTALLED_APPS = [
 ]
 ```
 
-Add your ATH Móvil Business API tokens (find these in the mobile app's settings):
+Set both tokens from the ATH Móvil Business app as environment variables. Read them in your Django settings.
 
 ```python
-DJANGO_ATHM_PUBLIC_TOKEN = "your-public-token"
-DJANGO_ATHM_PRIVATE_TOKEN = "your-private-token"
+import os
+
+DJANGO_ATHM_PUBLIC_TOKEN = os.environ["DJANGO_ATHM_PUBLIC_TOKEN"]
+DJANGO_ATHM_PRIVATE_TOKEN = os.environ["DJANGO_ATHM_PRIVATE_TOKEN"]
 ```
 
 Include the URLs:
@@ -71,6 +73,10 @@ Run migrations:
 ```bash
 python manage.py migrate django_athm
 ```
+
+The optional checkout button needs server-side sessions, CSRF protection and Django static files. Run `python manage.py collectstatic` when deploying. Use GNU gettext to compile translations when building from source.
+
+**Before fulfilling an order**, verify its reference, status and total against ATH Móvil and your server-side order. Customers can modify browser values. Evertec documents no webhook signature, so a callback or redirect alone cannot prove payment.
 
 ## Quick Start (using bundled `templatetag`)
 
@@ -186,10 +192,16 @@ All webhooks are processed idempotently using deterministic keys based on the ev
 If you need custom logic before/after webhook processing:
 
 ```python
+from django.contrib.auth.decorators import login_not_required
+from django.db import transaction
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
 from django_athm.views import process_webhook_request
 
+@transaction.non_atomic_requests
+@login_not_required
 @csrf_exempt
+@require_POST
 def my_custom_webhook(request):
     # Pre-processing (logging, rate limiting, etc.)
     log_webhook(request)
@@ -251,28 +263,28 @@ from django_athm.signals import (
 
 ## Development Setup
 
-This project uses [uv](https://github.com/astral-sh/uv) for package management.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and GNU gettext. The fast suite uses SQLite.
 
 ```bash
-# Install uv
-curl -LsSf https://astral.sh/uv/install.sh | sh
+uv sync --locked
+uv audit --locked
+uv run --locked python manage.py compilemessages -i .venv
+uv run --locked pytest
+uv run --locked ruff check
+uv run --locked ruff format --check
+```
 
-# Install dependencies
-uv sync
+For coverage with Chromium and PostgreSQL, configure a local test connection with permission to create databases. The tests simulate ATH Móvil responses.
 
-# Run tests
-DJANGO_SETTINGS_MODULE=tests.settings pytest --cov django_athm
-
-# Run full test matrix
-tox
-
-# Run linting
-tox -e lint
+```bash
+uv sync --locked --group browser --group postgres
+uv run --no-sync playwright install --only-shell chromium
+ATHM_TEST_POSTGRES=1 uv run --no-sync pytest --cov
 ```
 
 ## Legal
 
-This project is **not** affiliated with or endorsed by [Evertec, Inc.](https://www.evertecinc.com/) or [ATH Móvil](https://portal.athMóvil.com/).
+This project is **not** affiliated with or endorsed by [Evertec, Inc.](https://www.evertecinc.com/) or [ATH Móvil](https://ath.business/).
 
 ## Dependencies
 
@@ -280,8 +292,8 @@ This project is **not** affiliated with or endorsed by [Evertec, Inc.](https://w
 
 ## References
 
-- [ATH Móvil Business API Documentation](https://developer.athMóvil.com/)
-- [ATH Móvil Business Webhooks Documentation](https://github.com/evertec/athMóvil-webhooks)
+- [ATH Móvil Business API Documentation](https://github.com/evertec/ATHM-Payment-Button-API)
+- [ATH Móvil Business Webhooks Documentation](https://github.com/evertec/athmovil-webhooks)
 
 ## Feedback
 

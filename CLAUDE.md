@@ -19,28 +19,15 @@ The package provides:
 
 ## Development Commands
 
-### Setup
+See README.md for the full PostgreSQL and Chromium suite.
+
 ```bash
-# Install uv package manager
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Install package with dev dependencies (creates venv automatically)
-uv sync
-```
-
-### Testing
-```bash
-# Run tests with coverage
-DJANGO_SETTINGS_MODULE=tests.settings pytest --cov django_athm
-
-# Run full test matrix (all Python/Django versions)
-tox
-
-# Run specific test environment
-tox -e py310-django51
-
-# Run linting
-tox -e lint
+uv sync --locked
+uv audit --locked
+uv run --locked python manage.py compilemessages -i .venv
+uv run --locked pytest --cov
+uv run --locked ruff check
+uv run --locked ruff format --check
 ```
 
 ### Code Quality
@@ -83,7 +70,7 @@ For quick integration, the library includes an **optional** JavaScript-powered t
 4. **Authorize** (`/api/authorize/`): Backend confirms payment using session `auth_token`. Returns `reference_number`.
 5. **Webhook** (`/webhook/`): ATH Móvil sends completion event with final details (fee, net_amount, customer info).
 
-The frontend modal (`button.html`) is self-contained vanilla JS with no external dependencies. Users can choose to implement their own payment UI and use only the webhook synchronization features.
+The modal template uses the namespaced JavaScript and CSS in `django_athm/static/django_athm/`. Users can choose to implement their own payment UI and use only the webhook synchronization features.
 
 ### URL Endpoints
 
@@ -131,7 +118,7 @@ Webhooks use deterministic idempotency keys to prevent duplicate processing:
 - Refunds: `sha256(refund:referenceNumber)`
 - Others: `sha256(transactionType:referenceNumber)`
 
-Database unique constraint on `idempotency_key` ensures events are processed exactly once.
+A unique key deduplicates stored events. Row locking serializes replay on databases that support it. Signals run after commit.
 
 ### Payment Statuses
 
@@ -172,15 +159,14 @@ Config dict keys:
 ## Testing Patterns
 
 - Uses `pytest-django` with fixtures in `tests/`
-- Uses `respx` for mocking HTTPX requests to ATH Móvil API
 - Test settings in `tests/settings.py`
-- Tests run against Django 5.1/5.2/6.0 and Python 3.10-3.14 via tox
+- Tests run against Django 5.2/6.0/6.1 and Python 3.11-3.15 in CI
 
 ## Dependencies
 
-- **athm-python ~0.4.0**: ATH Móvil API client
-- **Django 5.1 - 6.0**: Supported Django versions
-- **Python 3.10 - 3.14**: Supported Python versions
+- **athm ~0.5.0**: ATH Móvil API client
+- **Django 5.2.20 - 6.1**: Supported Django versions
+- **Python 3.11 - 3.15**: Supported Python versions
 
 ## Database Tables
 

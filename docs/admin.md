@@ -6,6 +6,8 @@ django-athm includes a read-only admin interface for viewing transactions and ma
 
 The admin views are automatically registered. Access at `/admin/django_athm/`.
 
+Grant staff `django_athm.change_payment` for refunds and `django_athm.change_webhookevent` to replay events or register a webhook destination. View permission alone allows inspection. Direct edits remain disabled.
+
 ## Payments
 
 View and search payment records.

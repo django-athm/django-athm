@@ -4,8 +4,9 @@ import logging
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin import helpers
+from django.core.exceptions import PermissionDenied
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import QuerySet
+from django.db.models import Count, QuerySet
 from django.http import HttpRequest, HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
@@ -20,8 +21,22 @@ from django_athm.utils import get_webhook_url, validate_webhook_url
 logger = logging.getLogger(__name__)
 
 
+class ReadOnlyAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def has_operate_permission(self, request):
+        return super().has_change_permission(request)
+
+
 @admin.register(Payment)
-class PaymentAdmin(admin.ModelAdmin):
+class PaymentAdmin(ReadOnlyAdmin):
     list_display = (
         "ecommerce_id",
         "reference_number",
@@ -136,19 +151,6 @@ class PaymentAdmin(admin.ModelAdmin):
 
     actions = ["refund_selected_payments"]
 
-    def has_add_permission(self, request: HttpRequest) -> bool:
-        return False
-
-    def has_change_permission(
-        self, request: HttpRequest, obj: Payment | None = None
-    ) -> bool:
-        return False
-
-    def has_delete_permission(
-        self, request: HttpRequest, obj: Payment | None = None
-    ) -> bool:
-        return False
-
     @admin.display(description=_("Status"), ordering="status")
     def display_status_colored(self, obj: Payment) -> str:
         colors = {
@@ -185,10 +187,8 @@ class PaymentAdmin(admin.ModelAdmin):
 
         items = []
         for webhook in webhooks:
-            # Link to webhook detail
             url = reverse("admin:django_athm_webhookevent_change", args=[webhook.pk])
 
-            # Processed status
             status = _("Processed") if webhook.processed else _("Pending")
 
             items.append(
@@ -214,7 +214,9 @@ class PaymentAdmin(admin.ModelAdmin):
             return format_html('<a href="{}">{}</a>', url, obj.client)
         return "-"
 
-    @admin.action(description=_("Refund selected payments (full refund)"))
+    @admin.action(
+        permissions=["operate"], description=_("Refund selected payments (full refund)")
+    )
     def refund_selected_payments(
         self, request: HttpRequest, queryset: QuerySet[Payment]
     ) -> TemplateResponse | None:
@@ -254,7 +256,7 @@ class PaymentAdmin(admin.ModelAdmin):
 
 
 @admin.register(Refund)
-class RefundAdmin(admin.ModelAdmin):
+class RefundAdmin(ReadOnlyAdmin):
     list_display = (
         "reference_number",
         "payment_link",
@@ -328,19 +330,6 @@ class RefundAdmin(admin.ModelAdmin):
         "created_at",
     )
 
-    def has_add_permission(self, request: HttpRequest) -> bool:
-        return False
-
-    def has_change_permission(
-        self, request: HttpRequest, obj: Refund | None = None
-    ) -> bool:
-        return False
-
-    def has_delete_permission(
-        self, request: HttpRequest, obj: Refund | None = None
-    ) -> bool:
-        return False
-
     @admin.display(description=_("Payment"))
     def payment_link(self, obj: Refund) -> str:
         if obj.payment:
@@ -367,7 +356,7 @@ class RefundAdmin(admin.ModelAdmin):
 
 
 @admin.register(WebhookEvent)
-class WebhookEventAdmin(admin.ModelAdmin):
+class WebhookEventAdmin(ReadOnlyAdmin):
     list_display = (
         "id",
         "event_type",
@@ -434,19 +423,6 @@ class WebhookEventAdmin(admin.ModelAdmin):
 
     actions = ["reprocess_events"]
 
-    def has_add_permission(self, request: HttpRequest) -> bool:
-        return False
-
-    def has_change_permission(
-        self, request: HttpRequest, obj: WebhookEvent | None = None
-    ) -> bool:
-        return False
-
-    def has_delete_permission(
-        self, request: HttpRequest, obj: WebhookEvent | None = None
-    ) -> bool:
-        return False
-
     @admin.display(description=_("Processed"), boolean=True)
     def display_processed_icon(self, obj: WebhookEvent) -> bool:
         return obj.processed
@@ -475,7 +451,9 @@ class WebhookEventAdmin(admin.ModelAdmin):
         except Exception:
             return format_html("<pre>{}</pre>", str(obj.payload))
 
-    @admin.action(description=_("Reprocess selected webhook events"))
+    @admin.action(
+        permissions=["operate"], description=_("Reprocess selected webhook events")
+    )
     def reprocess_events(
         self, request: HttpRequest, queryset: QuerySet[WebhookEvent]
     ) -> TemplateResponse | None:
@@ -487,7 +465,6 @@ class WebhookEventAdmin(admin.ModelAdmin):
             )
             return None
 
-        # Show confirmation page first
         if not request.POST.get("confirm"):
             return TemplateResponse(
                 request,
@@ -502,7 +479,6 @@ class WebhookEventAdmin(admin.ModelAdmin):
                 },
             )
 
-        # Execute reprocessing
         processed_count = 0
         error_count = 0
 
@@ -519,7 +495,6 @@ class WebhookEventAdmin(admin.ModelAdmin):
                 )
                 error_count += 1
 
-        # Display appropriate message
         if error_count == 0:
             self.message_user(
                 request,
@@ -559,8 +534,9 @@ class WebhookEventAdmin(admin.ModelAdmin):
     def install_webhooks_view(
         self, request: HttpRequest
     ) -> TemplateResponse | HttpResponseRedirect:
-        """Install webhook with auto-detected URL."""
-        # Auto-detect URL
+        if not self.has_operate_permission(request):
+            raise PermissionDenied
+
         try:
             initial_url = get_webhook_url(request=request)
         except DjangoValidationError:
@@ -586,15 +562,17 @@ class WebhookEventAdmin(admin.ModelAdmin):
             form = WebhookURLForm(request.POST)
             if form.is_valid():
                 try:
-                    client = PaymentService.get_client()
-                    client.subscribe_webhook(listener_url=form.cleaned_data["url"])
+                    with PaymentService.get_client() as client:
+                        client.subscribe_webhook(listener_url=form.cleaned_data["url"])
                     self.message_user(request, _("Webhook installed"), messages.SUCCESS)
                     return HttpResponseRedirect(
                         reverse("admin:django_athm_webhookevent_changelist")
                     )
                 except Exception as e:
                     logger.exception("[django-athm] Webhook install failed: %s", e)
-                    self.message_user(request, f"Failed: {e}", messages.ERROR)
+                    self.message_user(
+                        request, _("Webhook installation failed"), messages.ERROR
+                    )
         else:
             form = WebhookURLForm(initial={"url": initial_url})
 
@@ -611,7 +589,7 @@ class WebhookEventAdmin(admin.ModelAdmin):
 
 
 @admin.register(Client)
-class ClientAdmin(admin.ModelAdmin):
+class ClientAdmin(ReadOnlyAdmin):
     list_display = (
         "phone_number",
         "name",
@@ -657,31 +635,20 @@ class ClientAdmin(admin.ModelAdmin):
         "refund_count",
     )
 
-    def has_add_permission(self, request: HttpRequest) -> bool:
-        return False
-
-    def has_change_permission(
-        self, request: HttpRequest, obj: Client | None = None
-    ) -> bool:
-        return False
-
-    def has_delete_permission(
-        self, request: HttpRequest, obj: Client | None = None
-    ) -> bool:
-        return False
-
-    @admin.display(description=_("Payments"))
+    @admin.display(description=_("Payments"), ordering="_payments")
     def payment_count(self, obj: Client) -> int:
-        if not obj.pk:
-            return 0
-        return obj.payments.count()
+        return obj._payments
 
-    @admin.display(description=_("Refunds"))
+    @admin.display(description=_("Refunds"), ordering="_refunds")
     def refund_count(self, obj: Client) -> int:
-        if not obj.pk:
-            return 0
-        return obj.refunds.count()
+        return obj._refunds
 
-    def get_queryset(self, request: HttpRequest) -> QuerySet[Client]:
-        qs = super().get_queryset(request)
-        return qs.prefetch_related("payments", "refunds")
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(
+                _payments=Count("payments", distinct=True),
+                _refunds=Count("refunds", distinct=True),
+            )
+        )

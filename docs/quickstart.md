@@ -92,9 +92,10 @@ urlpatterns = [
 2. Modal prompts for phone number
 3. Customer receives push notification on ATH Móvil app
 4. Customer approves payment
-5. Webhook arrives with transaction details
-6. `payment_completed` signal fires
-7. Customer redirects to `success_url`
+5. Django authorizes the confirmed payment and the browser can redirect to `success_url`.
+6. Independently, the webhook supplies transaction details and triggers `payment_completed` after commit.
+
+The webhook can arrive before or after the redirect. Verify the amount, reference and payment status with ATH Móvil against your own order before fulfillment.
 
 ## Next Steps
 

@@ -31,8 +31,8 @@ class Command(BaseCommand):
             raise CommandError(f"Invalid URL: {e}") from e
 
         try:
-            client = PaymentService.get_client()
-            client.subscribe_webhook(listener_url=url)
+            with PaymentService.get_client() as client:
+                client.subscribe_webhook(listener_url=url)
             self.stdout.write(self.style.SUCCESS(f"Installed: {url}"))
         except Exception as e:
             raise CommandError(f"Failed: {e}") from e

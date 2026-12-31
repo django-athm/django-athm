@@ -56,11 +56,8 @@ DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": os.path.join(BASE_DIR, "db.sqlite3"),
-        "TEST": {"NAME": os.path.join(BASE_DIR, "test_db.sqlite3")},
     }
 }
-
-ROOT_URLCONF = "tests.urls"
 
 TEMPLATES = [
     {
@@ -78,6 +75,9 @@ TEMPLATES = [
 ]
 
 STATIC_URL = "/static/"
-STATICFILES_DIRS = [
-    os.path.join(PROJECT_DIR, "static"),
-]
+
+if os.environ.get("ATHM_TEST_POSTGRES"):
+    DATABASES["default"] = {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": "postgres",
+    }
