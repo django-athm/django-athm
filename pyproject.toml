@@ -46,7 +46,7 @@ dependencies = [
 [dependency-groups]
 browser = ["playwright"]
 release = ["git-cliff", "twine"]
-postgres = ["psycopg[binary]>=3.2"]
+postgres = ["psycopg[binary]>=3.3.11"]
 docs = ["mkdocs>=1.6,<2"]
 dev = [
     "commitizen",

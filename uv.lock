@@ -643,7 +643,7 @@ dev = [
     { name = "ruff" },
 ]
 docs = [{ name = "mkdocs", specifier = ">=1.6,<2" }]
-postgres = [{ name = "psycopg", extras = ["binary"], specifier = ">=3.2" }]
+postgres = [{ name = "psycopg", extras = ["binary"], specifier = ">=3.3.11" }]
 release = [
     { name = "git-cliff" },
     { name = "twine" },
