@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Django records each attempt before it asks ATH Móvil to move money. An unresolved attempt blocks another authorization, cancellation or refund on the same payment.
 - Checkout uses a signed order bound to the customer's session. Set a stable `order_id` to prevent duplicate submissions across page loads.
-- Admin refund confirmations expire after five minutes. They cover the operator, payment IDs, references and amounts shown in the preview.
+- Admin refund confirmations bind the operator to the preview for five minutes. Payment history records who refunded how much and the refund ID.
 - Django verifies completion notices against the checkout and merchant records. Refund notices refresh the cumulative balance without creating speculative refund records.
 
 ### Breaking changes

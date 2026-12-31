@@ -200,9 +200,22 @@ def test_unverified_results_keep_the_checkout_blocked(client, athm_http):
         assert payment.status == "CONFIRM" and not payment.reference_number
 
 
-@pytest.mark.parametrize(("action", "expected"), [("cancel", 409), ("authorize", 502)])
-def test_concurrent_completion_cannot_be_overwritten(
-    client, athm_http, provider, payment_completed_webhook_payload, action, expected
+@pytest.mark.parametrize(
+    ("action", "terminal", "expected"),
+    [
+        ("cancel", "COMPLETED", 409),
+        ("authorize", "COMPLETED", 502),
+        ("cancel", "EXPIRED", 200),
+    ],
+)
+def test_concurrent_webhook_cannot_be_overwritten(
+    client,
+    athm_http,
+    provider,
+    payment_completed_webhook_payload,
+    action,
+    terminal,
+    expected,
 ):
     pk = provider["ecommerceId"]
     Payment.objects.create(ecommerce_id=pk, total=3, status="CONFIRM")
@@ -213,9 +226,11 @@ def test_concurrent_completion_cannot_be_overwritten(
     def reply(request, **kwargs):
         if not request.url.path.endswith(("/cancel", "/authorization")):
             return lookup(request)
-        provider["status"] = "COMPLETED"
+        provider["status"] = "CANCEL" if terminal == "EXPIRED" else terminal
         response = Client().post(
-            "/athm/webhook/", payment_completed_webhook_payload, content_type=JSON
+            "/athm/webhook/",
+            {**payment_completed_webhook_payload, "status": terminal},
+            content_type=JSON,
         )
         assert response.status_code == 200
         data = (
@@ -237,8 +252,10 @@ def test_concurrent_completion_cannot_be_overwritten(
         == expected
     )
     assert client.get("/athm/api/status/", data).json() == {
-        "status": "COMPLETED",
-        "reference_number": provider["referenceNumber"],
+        "status": terminal,
+        "reference_number": provider["referenceNumber"]
+        if terminal == "COMPLETED"
+        else None,
     }
 
 

@@ -128,19 +128,27 @@ class WebhookProcessor:
     @staticmethod
     def _cancel(verified, expired):
         payment = PaymentService.apply_status(verified, allow_create=True)
-        if not payment.is_successful:
-            if expired:
-                payment.status = Payment.Status.EXPIRED
-                payment.save(update_fields=["status", "updated_at"])
-            signal = payment_expired if expired else payment_cancelled
-            transaction.on_commit(
-                lambda: signal.send_robust(sender=Payment, payment=payment)
-            )
+        prior = payment.webhook_events.filter(
+            event_type__in=[
+                WebhookEvent.Type.ECOMMERCE_CANCELLED,
+                WebhookEvent.Type.ECOMMERCE_EXPIRED,
+            ],
+            processed=True,
+        )
+        if payment.is_successful or prior.exists():
+            return payment
+        if expired:
+            payment.status = Payment.Status.EXPIRED
+            payment.save(update_fields=["status", "updated_at"])
+        signal = payment_expired if expired else payment_cancelled
+        transaction.on_commit(
+            lambda: signal.send_robust(sender=Payment, payment=payment)
+        )
         return payment
 
     @staticmethod
     def _original(data: WebhookPayload):
-        matches = Refund.objects.filter(reference_number=data.reference_number)
+        matches = Refund.objects.filter(reference_query(data.reference_number))
         references = set(matches.values_list("payment__reference_number", flat=True))
         original = data.reference_transaction_id
         if len(references) > 1 or (

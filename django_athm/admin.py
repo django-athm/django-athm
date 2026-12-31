@@ -9,7 +9,7 @@ from django.contrib.admin import helpers
 from django.contrib.admin.utils import flatten_fieldsets
 from django.core import signing
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Count, QuerySet
 from django.http import HttpRequest, HttpResponseRedirect
 from django.template.response import TemplateResponse
@@ -214,8 +214,7 @@ class PaymentAdmin(ReadOnlyAdmin):
             success, errors = 0, 0
             for payment in refundable:
                 try:
-                    PaymentService.refund(payment, idempotency_key=batch)
-                    success += 1
+                    refund = PaymentService.refund(payment, idempotency_key=batch)
                 except Exception as exc:
                     logger.error(
                         "Refund failed for payment %s (%s)",
@@ -224,6 +223,25 @@ class PaymentAdmin(ReadOnlyAdmin):
                         exc_info=not isinstance(exc, ATHMovilError),
                     )
                     errors += 1
+                    continue
+                success += 1
+                try:
+                    self.log_change(
+                        request,
+                        payment,
+                        f"Refunded ${refund.amount} (refund {refund.pk}).",
+                    )
+                except DatabaseError:
+                    logger.exception(
+                        "Could not log completed refund %s by user %s",
+                        refund.pk,
+                        request.user.pk,
+                    )
+                    self.message_user(
+                        request,
+                        "Refund completed but admin history failed.",
+                        messages.WARNING,
+                    )
             if success:
                 self.message_user(
                     request, f"Refunded {success} payment(s).", messages.SUCCESS

@@ -32,13 +32,20 @@ def test_terminal_transitions(
     provider["status"] = "CANCEL"
     notice = {**payload, "status": status}
     sent = mocker.spy(signal, "send_robust")
+    other = "expired" if status == "CANCEL" else "CANCEL"
+    opposite = mocker.spy(
+        signals.payment_expired if status == "CANCEL" else signals.payment_cancelled,
+        "send_robust",
+    )
     with django_capture_on_commit_callbacks(execute=True):
         deliver(client, notice)
         deliver(client, notice)
+        deliver(client, {**payload, "status": other})
         sent.assert_not_called()
     payment = Payment.objects.get()
     assert payment.status == expected
     sent.assert_called_once_with(sender=Payment, payment=payment)
+    opposite.assert_not_called()
 
     provider["status"] = "COMPLETED"
     deliver(client, payload)

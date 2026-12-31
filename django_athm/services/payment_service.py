@@ -331,6 +331,8 @@ class PaymentService:
             payment = Payment.objects.select_for_update().get(pk=ecommerce_id)
             if payment.is_successful:
                 raise PaymentConflict("Payment already completed")
+            if payment.status in Payment.TERMINAL_STATUSES:
+                return
             payment.status = Payment.Status.CANCEL
             payment.save(update_fields=["status", "updated_at"])
             op.finished_at = timezone.now()

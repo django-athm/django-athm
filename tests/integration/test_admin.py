@@ -1,9 +1,12 @@
 import json
+from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
 import pytest
+from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import Permission, User
+from django.db import DatabaseError
 from django.urls import reverse
 
 from django_athm.models import Payment, Refund, WebhookEvent
@@ -76,8 +79,11 @@ def test_admin_retries_only_unmatched_refunds(
     assert not WebhookEvent.objects.filter(processed=False).exists()
 
 
+@pytest.mark.parametrize("history_fails", [False, True])
 def test_admin_replays_then_confirms_full_refund(
     admin_client,
+    admin_user,
+    history_fails,
     payment_completed_webhook_payload,
     refund_webhook_payload,
     athm_http,
@@ -123,7 +129,7 @@ def test_admin_replays_then_confirms_full_refund(
     data = {
         "refund": {
             "status": "COMPLETED",
-            "referenceNumber": "refunded",
+            "referenceNumber": "1234567890abcdef1234567890abcdef",
             "dailyTransactionId": "3",
             "refundedAmount": 3,
         },
@@ -146,14 +152,32 @@ def test_admin_replays_then_confirms_full_refund(
         httpx.Response(200, json={"status": "success", "data": data}),
         httpx.Response(200, json=[{**provider, "totalRefundedAmount": 3}]),
     ]
-    assert admin_client.post(payments, post).status_code == 302
+    if history_fails:
+        with patch(
+            "django_athm.admin.PaymentAdmin.log_change", side_effect=DatabaseError
+        ):
+            result = admin_client.post(payments, post, follow=True)
+        assert b"Refund completed but admin history failed." in result.content
+        assert b"Refunded 1 payment" in result.content
+        assert b"unconfirmed refund" not in result.content
+    else:
+        assert admin_client.post(payments, post).status_code == 302
     sent = json.loads(athm_http.call_args.args[0].content)
     assert sent["referenceNumber"] == payment.reference_number
     assert json.loads(athm_http.call_args.args[0].content)["amount"] == "3.00"
     assert admin_client.post(payments, post).status_code == 302
     assert athm_http.call_count == 3
     refund = payment.refunds.get()
-    notification = {**refund_webhook_payload, "referenceNumber": "refunded"}
+    if not history_fails:
+        entry = LogEntry.objects.get(object_id=str(payment.pk))
+        assert entry.user == admin_user
+        assert (
+            "$3.00" in entry.change_message and str(refund.pk) in entry.change_message
+        )
+    notification = {
+        **refund_webhook_payload,
+        "referenceNumber": f"12345678-{refund.reference_number}",
+    }
     response = admin_client.post(
         "/athm/webhook/", notification, content_type="application/json"
     )
