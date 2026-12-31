@@ -61,6 +61,8 @@ def test_partial_refund_uses_current_balance_and_remote_reference(athm_http):
     assert refund.reference_number == "first"
     assert refund.message == "x" * 50
     assert refund.transaction_date.utcoffset().total_seconds() == -4 * 3600
+    with pytest.raises(ValueError, match="positive"):
+        PaymentService.refund(payment, Decimal("0"))
     with pytest.raises(ValueError, match="exceeds"):
         PaymentService.refund(payment, Decimal("1"))
     with pytest.raises(ATHMovilError, match="did not confirm"):

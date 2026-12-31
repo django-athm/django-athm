@@ -75,8 +75,12 @@ def test_invalid_delivery_does_not_reserve_an_order_key(
     client, payment_completed_webhook_payload
 ):
     payload = {**payment_completed_webhook_payload, "phoneNumber": 0}
-    invalid = {**payload, "total": "bad"}
-    deliver(client, invalid)
+    for invalid in (
+        b"{",
+        {**payload, "total": "bad"},
+        {**payload, "referenceNumber": ""},
+    ):
+        deliver(client, invalid)
     assert not WebhookEvent.objects.exists()
     deliver(client, payload)
     payment = WebhookEvent.objects.get().payment

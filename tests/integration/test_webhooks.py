@@ -56,6 +56,8 @@ def test_early_refund_retries_after_payment(
             "/athm/webhook/", payload, content_type="application/json"
         ).status_code
 
+    assert deliver({**refund_webhook_payload, "total": 0}) == 200
+    assert not WebhookEvent.objects.exists()
     assert deliver(refund_webhook_payload) == 503
     assert not WebhookEvent.objects.get().processed
     assert deliver(payment_completed_webhook_payload) == 200

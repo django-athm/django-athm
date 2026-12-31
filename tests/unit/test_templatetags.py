@@ -14,6 +14,8 @@ def test_multiple_checkouts_escape_customer_data_and_isolate_language():
             {
                 "first": {
                     "total": "12.50",
+                    "lang": unsafe,
+                    "theme": unsafe,
                     "metadata_1": unsafe,
                     "items": [{"name": unsafe, "price": Decimal("12.50")}],
                 },
@@ -25,6 +27,7 @@ def test_multiple_checkouts_escape_customer_data_and_isolate_language():
     assert "&lt;script&gt;" in html
     assert "El pago fue cancelado." in html and "Payment was cancelled." in html
     assert 'data-athm-total="12.50"' in html
+    assert 'class="athm-container athm-theme-btn"' in html
     assert "athm-theme-btn-dark" in html
     assert "<script>" not in html
     for asset in ("django_athm/button.js", "django_athm/button.css"):

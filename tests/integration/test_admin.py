@@ -6,7 +6,7 @@ import pytest
 from django.contrib.auth.models import Permission, User
 from django.urls import reverse
 
-from django_athm.models import Payment, Refund
+from django_athm.models import Payment, Refund, WebhookEvent
 from django_athm.services import WebhookProcessor
 
 pytestmark = pytest.mark.django_db
@@ -45,6 +45,49 @@ def test_view_only_staff_cannot_move_money_or_redirect_events(client, athm_http)
     athm_http.assert_not_called()
 
 
+def test_admin_retries_only_unmatched_refunds(admin_client, refund_webhook_payload):
+    def record(reference):
+        return WebhookProcessor.store_event(
+            {**refund_webhook_payload, "referenceNumber": reference}, "127.0.0.1"
+        )[0]
+
+    def pay(reference):
+        return Payment.objects.create(
+            ecommerce_id=uuid4(),
+            total=3,
+            status="COMPLETED",
+            reference_number=reference,
+        )
+
+    first, second = record("first"), record("second")
+    url = reverse("admin:django_athm_webhookevent_changelist")
+    batch = {
+        "action": "reprocess_events",
+        "_selected_action": [first.pk, second.pk],
+        "confirm": "yes",
+    }
+    assert admin_client.post(url, batch).status_code == 302
+    assert not Refund.objects.exists()
+    payment = pay("first")
+    detail = reverse("admin:django_athm_payment_change", args=[payment.pk])
+    assert b"No webhook events" in admin_client.get(detail).content
+    assert admin_client.post(url, batch).status_code == 302
+    assert Refund.objects.get().payment == payment
+    assert WebhookEvent.objects.get(processed=False) == second
+    pay("second")
+    for _ in range(2):
+        assert admin_client.post(url, batch).status_code == 302
+    assert (
+        Refund.objects.count()
+        == WebhookEvent.objects.filter(processed=True).count()
+        == 2
+    )
+    assert (
+        admin_client.get(reverse("admin:django_athm_refund_changelist")).status_code
+        == 200
+    )
+
+
 def test_admin_replays_then_confirms_full_refund(
     admin_client, payment_completed_webhook_payload, refund_webhook_payload, athm_http
 ):
@@ -70,6 +113,13 @@ def test_admin_replays_then_confirms_full_refund(
     post = {"action": "refund_selected_payments", "_selected_action": str(payment.pk)}
     assert admin_client.post(payments, post).status_code == 200
     athm_http.assert_not_called()
+    post["confirm"] = "yes"
+    athm_http.side_effect = [
+        httpx.Response(200, json={"status": "error", "message": "rejected"})
+    ]
+    failure = admin_client.post(payments, post, follow=True)
+    assert b"1 refund(s) failed" in failure.content
+    assert Payment.objects.get().is_refundable and not Refund.objects.exists()
     athm_http.side_effect = [
         httpx.Response(
             200,
@@ -89,7 +139,7 @@ def test_admin_replays_then_confirms_full_refund(
             },
         )
     ]
-    assert admin_client.post(payments, {**post, "confirm": "yes"}).status_code == 302
+    assert admin_client.post(payments, post).status_code == 302
     assert (
         json.loads(athm_http.call_args.args[0].content)["referenceNumber"]
         == payment.reference_number
@@ -120,7 +170,13 @@ def test_webhook_installation_from_admin(admin_client, athm_http):
     rejected = admin_client.post(url, {"url": "http://example.org/"})
     assert "url" in rejected.context["form"].errors
     athm_http.assert_not_called()
-    athm_http.side_effect = [httpx.Response(200, json={"status": "success"})]
+    athm_http.side_effect = [
+        httpx.Response(200, json={"status": "error", "message": "private details"}),
+        httpx.Response(200, json={"status": "success"}),
+    ]
+    failure = admin_client.post(url, {"url": "https://example.org/"})
+    assert b"Webhook installation failed" in failure.content
+    assert b"private details" not in failure.content
     assert admin_client.post(url, {"url": "https://example.org/"}).status_code == 302
     assert (
         json.loads(athm_http.call_args.args[0].content)["listenerURL"]

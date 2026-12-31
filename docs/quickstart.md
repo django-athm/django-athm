@@ -31,6 +31,7 @@ def checkout(request):
 
 ## 2. Create the Template
 
+<!-- {% raw %} -->
 ```html
 <!-- templates/checkout.html -->
 {% load django_athm %}
@@ -46,6 +47,7 @@ def checkout(request):
 </body>
 </html>
 ```
+<!-- {% endraw %} -->
 
 ## 3. Handle Payment Events
 

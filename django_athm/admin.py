@@ -5,7 +5,6 @@ from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin import helpers
 from django.core.exceptions import PermissionDenied
-from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Count, QuerySet
 from django.http import HttpRequest, HttpResponseRedirect
 from django.template.response import TemplateResponse
@@ -177,12 +176,8 @@ class PaymentAdmin(ReadOnlyAdmin):
 
     @admin.display(description=_("Webhook Events"))
     def webhooks_timeline(self, obj: Payment) -> str:
-        if not obj.pk:
-            return "-"
-
-        webhooks = WebhookEvent.objects.filter(payment=obj).order_by("created_at")
-
-        if not webhooks.exists():
+        webhooks = obj.webhook_events.order_by("created_at")
+        if not webhooks:
             return _("No webhook events")
 
         items = []
@@ -332,12 +327,8 @@ class RefundAdmin(ReadOnlyAdmin):
 
     @admin.display(description=_("Payment"))
     def payment_link(self, obj: Refund) -> str:
-        if obj.payment:
-            url = reverse(
-                "admin:django_athm_payment_change", args=[obj.payment.ecommerce_id]
-            )
-            return format_html('<a href="{}">{}</a>', url, obj.payment)
-        return "-"
+        url = reverse("admin:django_athm_payment_change", args=[obj.payment_id])
+        return format_html('<a href="{}">{}</a>', url, obj.payment)
 
     @admin.display(description=_("Client"))
     def client_link(self, obj: Refund) -> str:
@@ -445,11 +436,9 @@ class WebhookEventAdmin(ReadOnlyAdmin):
 
     @admin.display(description=_("Payload (JSON)"))
     def payload_display(self, obj: WebhookEvent) -> str:
-        try:
-            formatted_json = json.dumps(obj.payload, indent=2, ensure_ascii=False)
-            return format_html("<pre>{}</pre>", formatted_json)
-        except Exception:
-            return format_html("<pre>{}</pre>", str(obj.payload))
+        return format_html(
+            "<pre>{}</pre>", json.dumps(obj.payload, indent=2, ensure_ascii=False)
+        )
 
     @admin.action(
         permissions=["operate"], description=_("Reprocess selected webhook events")
@@ -537,11 +526,6 @@ class WebhookEventAdmin(ReadOnlyAdmin):
         if not self.has_operate_permission(request):
             raise PermissionDenied
 
-        try:
-            initial_url = get_webhook_url(request=request)
-        except DjangoValidationError:
-            initial_url = ""
-
         class WebhookURLForm(forms.Form):
             url = forms.URLField(
                 label=_("Webhook URL"),
@@ -574,7 +558,7 @@ class WebhookEventAdmin(ReadOnlyAdmin):
                         request, _("Webhook installation failed"), messages.ERROR
                     )
         else:
-            form = WebhookURLForm(initial={"url": initial_url})
+            form = WebhookURLForm(initial={"url": get_webhook_url(request)})
 
         return TemplateResponse(
             request,

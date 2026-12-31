@@ -25,10 +25,12 @@ Set this if URL auto-detection doesn't work (e.g., behind a reverse proxy).
 
 The `athm_button` template tag renders the ATH Móvil checkout button.
 
+<!-- {% raw %} -->
 ```django
 {% load django_athm %}
 {% athm_button ATHM_CONFIG %}
 ```
+<!-- {% endraw %} -->
 
 ### Required Fields
 
