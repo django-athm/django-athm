@@ -10,7 +10,7 @@ from django.db import transaction
 from django_athm.models import Payment
 from django_athm.services import ClientService, PaymentService
 from django_athm.services.payment_service import validate_balance
-from django_athm.utils import transaction_time
+from django_athm.utils import reference_query, transaction_time
 
 logger = logging.getLogger(__name__)
 
@@ -76,11 +76,12 @@ class Command(BaseCommand):
             row.total,
             row.total_refunded_amount if row.total_refunded_amount is not None else 0,
         )
-        payment = (
-            Payment.objects.select_for_update()
-            .filter(reference_number=row.reference_number)
-            .first()
-        )
+        try:
+            payment = Payment.objects.select_for_update().get(
+                reference_query(row.reference_number)
+            )
+        except Payment.DoesNotExist:
+            payment = None
         fields = {
             "status": Payment.Status.COMPLETED,
             "transaction_date": transaction_time(row.date),

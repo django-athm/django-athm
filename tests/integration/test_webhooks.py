@@ -42,10 +42,13 @@ def test_corrected_delivery_after_report_binds_only_verified_checkout(
     assert not WebhookEvent.objects.get().processed
     provider["status"] = "COMPLETED"
     call_command("athm_sync", from_date="2025-12-08", to_date="2025-12-08")
-    assert not Payment.objects.get(report_only=True).is_refundable
+    imported = Payment.objects.get(report_only=True)
+    assert imported.reference_number == provider["referenceNumber"].split("-")[1]
+    assert not imported.is_refundable
     assert deliver(payload) == deliver(payload) == 200
     payment.refresh_from_db()
-    assert Payment.objects.get() == payment
+    call_command("athm_sync", from_date="2025-12-08", to_date="2025-12-08")
+    assert Payment.objects.get().reference_number == provider["referenceNumber"]
     assert payment.is_successful and payment.net_amount == Decimal("2.93")
     assert payment.client.phone_number == "7875551234"
     assert payment.customer_email == provider["email"]
@@ -66,7 +69,12 @@ def test_early_refund_uses_actual_cumulative_balance(
         ).status_code
 
     provider.update(total=10, totalRefundedAmount=3)
-    payload = {**refund_webhook_payload, "total": 2, "totalRefundedAmount": 10}
+    payload = {
+        **refund_webhook_payload,
+        "total": 2,
+        "totalRefundedAmount": 10,
+        "referenceTransactionId": provider["referenceNumber"].split("-")[1],
+    }
     assert deliver({**payload, "total": 0}) == 200
     assert not WebhookEvent.objects.exists()
     assert deliver(payload) == 503

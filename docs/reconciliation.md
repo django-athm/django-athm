@@ -41,7 +41,7 @@ python manage.py athm_sync --from-date 2025-01-01 --to-date 2025-01-31 --dry-run
    - **Complete payment**: Skips (already synced)
 4. Creates/updates `Client` records based on phone numbers
 
-The command treats the date range as inclusive merchant-local days. Naive transaction timestamps use Puerto Rico time (UTC−04:00). It preserves references exactly, including whitespace. New records receive a temporary local UUID because the report lacks a checkout ID. These `report_only` records cannot be refunded. A verified checkout with the same reference and total replaces the temporary row. Keep application foreign keys on the real checkout.
+The command treats the date range as inclusive merchant-local days. Naive transaction timestamps use Puerto Rico time (UTC−04:00). ATH Business can return the 32 hexadecimal digits after the numeric checkout prefix. Django accepts that exact ID or the full checkout reference. A different prefix, a partial suffix or an ambiguous match fails verification. Refund requests always use the stored checkout reference. New records receive a temporary local UUID because the report lacks a checkout ID. These `report_only` records cannot be refunded. A verified checkout with the same reference and total replaces the temporary row. Keep application foreign keys on the real checkout.
 
 If a total conflicts with an existing payment, the row is left unchanged. The command continues processing other rows and exits with an error so scheduled jobs can detect the failure.
 

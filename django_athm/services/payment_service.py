@@ -12,7 +12,7 @@ from django.utils import timezone
 from django_athm.conf import settings as app_settings
 from django_athm.models import Operation, Payment, Refund
 from django_athm.signals import refund_sent
-from django_athm.utils import transaction_time
+from django_athm.utils import merchant_references, reference_query, transaction_time
 
 logger = logging.getLogger(__name__)
 
@@ -222,7 +222,10 @@ class PaymentService:
                 or payment.reference_number not in (None, ref)
             ):
                 raise ATHMovilError("Conflicting payment reference")
-            prior = payments.filter(reference_number=ref).exclude(pk=pk).first()
+            try:
+                prior = payments.exclude(pk=pk).get(reference_query(ref))
+            except Payment.DoesNotExist:
+                prior = None
             if prior:
                 if not prior.report_only or prior.total != payment.total:
                     raise ATHMovilError("Reference belongs to another checkout")
@@ -341,7 +344,7 @@ class PaymentService:
             r
             for r in rows
             if r.transaction_type.lower() == "ecommerce"
-            and r.reference_number == reference
+            and r.reference_number in merchant_references(reference)
         ]
         if (
             len(matches) != 1
@@ -455,7 +458,8 @@ class PaymentService:
             or original.transaction_type not in (None, "PAYMENT", "ECOMMERCE")
             or original.status != "COMPLETED"
             or original.total != payment.total
-            or original.reference_number != payment.reference_number
+            or original.reference_number
+            not in merchant_references(payment.reference_number)
             or original.total_refunded_amount != cumulative
         ):
             raise ATHMovilError("Refund response did not confirm the requested payment")

@@ -10,6 +10,7 @@ from django_athm.models import Payment, Refund, WebhookEvent
 from django_athm.services.client_service import ClientService
 from django_athm.services.payment_service import PaymentService
 from django_athm.signals import payment_cancelled, payment_completed, payment_expired
+from django_athm.utils import merchant_references, reference_query
 
 
 class WebhookProcessor:
@@ -63,7 +64,9 @@ class WebhookProcessor:
             if data.status == "completed":
                 if (
                     verified.ecommerce_status != Payment.Status.COMPLETED
-                    or verified.reference_number != data.reference_number
+                    or not verified.reference_number
+                    or data.reference_number
+                    not in merchant_references(verified.reference_number)
                 ):
                     raise ValueError("Unverified payment")
                 row = PaymentService.ledger(verified.reference_number, verified.total)
@@ -139,12 +142,14 @@ class WebhookProcessor:
     def _original(data: WebhookPayload):
         matches = Refund.objects.filter(reference_number=data.reference_number)
         references = set(matches.values_list("payment__reference_number", flat=True))
-        if data.reference_transaction_id:
-            references.add(data.reference_transaction_id)
-        if len(references) > 1:
+        original = data.reference_transaction_id
+        if len(references) > 1 or (
+            original
+            and any(original not in merchant_references(ref) for ref in references)
+        ):
             raise ValueError("Conflicting original payment references")
         payment = Payment.objects.get(
-            reference_number=next(iter(references), data.reference_number),
+            reference_query(next(iter(references), original or data.reference_number)),
             status=Payment.Status.COMPLETED,
             report_only=False,
         )

@@ -113,9 +113,17 @@ def test_two_partial_refunds_with_same_provider_reference(
     def reply(request, **kwargs):
         if request.url.path.endswith(("/findPayment", "/searchTransaction")):
             return ledger(request)
+        assert (
+            json.loads(request.content)["referenceNumber"]
+            == provider["referenceNumber"]
+        )
         sent.append(json.loads(request.content)["amount"])
         provider["totalRefundedAmount"] += 1
-        return refund_response(provider, 1, provider["totalRefundedAmount"])
+        return refund_response(
+            {**provider, "referenceNumber": provider["referenceNumber"].split("-")[1]},
+            1,
+            provider["totalRefundedAmount"],
+        )
 
     athm_http.side_effect = reply
     for key in ("return-1", "return-2"):
@@ -213,6 +221,13 @@ def test_refund_never_submits_against_an_unverified_balance(provider, athm_http)
     for rows in (
         [],
         [provider, provider],
+        [
+            {
+                **provider,
+                "referenceNumber": "999-" + provider["referenceNumber"].split("-")[1],
+            }
+        ],
+        [{**provider, "referenceNumber": provider["referenceNumber"][-12:]}],
         [{**provider, "totalRefundedAmount": 4}],
         [{**provider, "totalRefundedAmount": 1}],
     ):
