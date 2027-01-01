@@ -13,15 +13,36 @@ from django_athm.services import PaymentService
 
 
 def test_install_webhook_uses_configured_https_url(settings, athm_http):
+    with pytest.raises(CommandError, match="DJANGO_ATHM_WEBHOOK_URL"):
+        call_command("install_webhook")
     settings.DJANGO_ATHM_WEBHOOK_URL = "https://example.com/athm/webhook/"
     with pytest.raises(CommandError):
         call_command("install_webhook", "http://example.com/")
     athm_http.assert_not_called()
-    athm_http.side_effect = [httpx.Response(200, json={"status": "success"})]
+    athm_http.side_effect = [
+        httpx.Response(200, json={"status": "error", "message": "rejected"}),
+        httpx.Response(200, json={"status": "success"}),
+    ]
+    with pytest.raises(CommandError, match="Failed"):
+        call_command("install_webhook")
     call_command("install_webhook")
     payload = json.loads(athm_http.call_args.args[0].content)
     assert payload["listenerURL"] == settings.DJANGO_ATHM_WEBHOOK_URL
     assert payload["refundSentEvent"] and payload["ecommercePaymentReceivedEvent"]
+
+
+@pytest.mark.django_db
+def test_sync_rejects_invalid_ranges_and_reports_provider_failure(athm_http):
+    for start in ("not-a-date", "2021-07-09"):
+        with pytest.raises(CommandError):
+            call_command("athm_sync", from_date=start, to_date="2021-07-08")
+    athm_http.assert_not_called()
+    athm_http.side_effect = [
+        httpx.Response(401, json={"status": "error", "message": "denied"})
+    ]
+    with pytest.raises(CommandError, match="Failed to fetch"):
+        call_command("athm_sync", from_date="2021-07-08", to_date="2021-07-08")
+    assert not Payment.objects.exists()
 
 
 @pytest.mark.django_db

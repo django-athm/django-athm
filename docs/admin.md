@@ -18,13 +18,15 @@ View and search payment records.
 
 **Search**: reference_number, ecommerce_id, business_name, customer info, metadata
 
-### Processing Refunds
+### Issue a refund
 
-1. Select one or more payments with the checkbox
-2. Choose **Refund selected payments** from the action dropdown
-3. Confirm the refund
+1. Select the payments to refund.
+2. Choose **Refund the remaining balance on selected payments**.
+3. Check each reference and the amount still available to refund. Confirm within five minutes.
 
-Only completed payments with refundable amounts can be refunded.
+Only the reviewer can confirm the refunds. If the selection, references, totals or balances change, review the payments again.
+
+Django processes each refund separately. Check [unconfirmed refunds](services.md#uncertain-outcomes) in ATH Business before retrying.
 
 ## Refunds
 

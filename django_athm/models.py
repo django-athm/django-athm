@@ -20,6 +20,7 @@ class Payment(models.Model):
         help_text=_("Unique ecommerce transaction identifier"),
     )
 
+    report_only = models.BooleanField(default=False)
     reference_number = models.CharField(
         max_length=255,
         unique=True,
@@ -135,13 +136,47 @@ class Payment(models.Model):
 
     @property
     def is_refundable(self) -> bool:
-        return self.is_successful and self.total > self.total_refunded_amount
+        return (
+            self.is_successful
+            and not self.report_only
+            and bool(self.reference_number)
+            and 0 <= self.total_refunded_amount < self.total
+            and not self.operations.filter(finished_at=None).exists()
+        )
 
     @property
     def refundable_amount(self) -> Decimal:
         if not self.is_refundable:
             return Decimal("0.00")
         return self.total - self.total_refunded_amount
+
+
+class Operation(models.Model):
+    class Kind(models.TextChoices):
+        INITIATE = "initiate"
+        AUTHORIZE = "authorize"
+        CANCEL = "cancel"
+        REFUND = "refund"
+
+    key = models.CharField(max_length=255, primary_key=True)
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    payment = models.ForeignKey(
+        Payment, null=True, on_delete=models.PROTECT, related_name="operations"
+    )
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    refunded_before = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True)
+    resolution = models.CharField(max_length=10, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["payment"],
+                condition=models.Q(finished_at=None),
+                name="athm_one_pending_operation",
+            )
+        ]
 
 
 class Refund(models.Model):
@@ -151,7 +186,7 @@ class Refund(models.Model):
         Payment, on_delete=models.PROTECT, related_name="refunds"
     )
 
-    reference_number = models.CharField(max_length=255, unique=True)
+    reference_number = models.CharField(max_length=255, db_index=True)
     daily_transaction_id = models.CharField(
         max_length=10,
         blank=True,

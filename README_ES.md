@@ -16,7 +16,7 @@ _Ver este README en inglés: [README.md](/README.md)_
 
 ## Propósito Principal
 
-**Sincronización de pagos y reembolsos por medio de webhooks**. ATH Móvil envía datos definitivos de transacciones utilizando webhooks, permitiendo tener un record completo de los pagos y reembolsos generados en su cuenta de ATH Móvil Business.
+Django firma cada pedido y verifica los avisos de pago con ATH Móvil. Antes de emitir un reembolso, comprueba el saldo disponible en ATH Business.
 
 ## Características
 
@@ -76,7 +76,9 @@ python manage.py migrate django_athm
 
 El botón de pago opcional requiere sesiones del lado del servidor, protección CSRF y archivos estáticos de Django. Ejecuta `python manage.py collectstatic` al desplegar. Usa GNU gettext para compilar las traducciones si instalas desde el código fuente.
 
-**Antes de entregar un pedido**, verifica la referencia, el estado y el total con ATH Móvil y con el pedido registrado en tu servidor. El cliente puede cambiar los datos del navegador. Evertec no documenta una firma para los webhooks, por lo que un aviso o una redirección por sí solos no demuestran el pago.
+Antes de entregar un pedido, compara la referencia, el estado y el total con los del pago en ATH Móvil. Evertec no documenta una firma para los webhooks. Un webhook o una redirección por sí solos no demuestran que el cliente pagó.
+
+Asigna un `order_id` único a cada pedido. Conserva ese identificador al recargar la página para evitar solicitudes duplicadas.
 
 ## Quick Start (con el `templatetag` incluído)
 
@@ -127,11 +129,7 @@ def handle_payment_completed(sender, payment, **kwargs):
 
 ### Sincronización Mediante Webhooks
 
-Los webhooks proporcionan datos definitivos de transacciones con garantías de idempotencia:
-
-```
-Webhook ATH Móvil -> Procesamiento idempotente -> Sincronización Payment/Refund -> Señales Django
-```
+Django verifica cada pago completado con ATH Móvil y ATH Business. Los avisos de reembolso actualizan el total reembolsado. Si no sabes si se procesó un reembolso, [verifica el resultado](docs/services.md#uncertain-outcomes) antes de volver a intentarlo.
 
 ### Flujo de Pago con botón (Opcional)
 
@@ -256,7 +254,7 @@ from django_athm.signals import (
     payment_completed,  # Pago exitoso (webhook)
     payment_cancelled,  # Pago cancelado (webhook)
     payment_expired,    # Pago expirado (webhook)
-    refund_sent,        # Reembolso procesado (webhook)
+    refund_sent,        # Reembolso confirmado por la API
 )
 ```
 

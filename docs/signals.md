@@ -1,12 +1,14 @@
 # Signals
 
-Django signals notify your application of payment events. Use them to trigger business logic like confirmation emails, order status updates, or logging.
+Django sends payment signals after it verifies a webhook and commits the changes. The first verified webhook can trigger a signal even if authorization already saved the payment. Duplicate deliveries do not trigger it again.
 
-Signals run after a webhook transaction commits. The first matching webhook can notify receivers even when the authorization or refund API already saved the record. Repeated deliveries of that event do not send another signal.
+If Django receives both cancellation and expiry notices, only the first verified notice triggers a signal. A later verified completion takes precedence. Check the amount and refund balance before fulfilling an order. A completion notice can arrive after a refund.
 
-Django logs receiver exceptions via `send_robust()`. Processing remains committed. Keep handlers idempotent and arrange retries separately for critical work. Validate the order and transaction independently before shipping goods.
+Django sends `refund_sent` after it commits a refund issued through the API. External notices update the total refunded. That total alone cannot identify an individual refund.
 
-## Available Signals
+Django logs receiver errors through `django.dispatch`. The payment or refund stays committed. Make each handler safe to run twice. Retry only the work that failed, such as sending an email.
+
+## Available signals
 
 | Signal | When Fired | Arguments |
 |--------|------------|-----------|
@@ -36,7 +38,9 @@ from django_athm.signals import payment_completed
 
 @receiver(payment_completed)
 def handle_payment(sender, payment, **kwargs):
-    order = Order.objects.get(reference=payment.metadata_1)
+    order = Order.objects.get(payment_id=payment.pk)
+    if payment.total != order.total or payment.total_refunded_amount:
+        return
     order.status = "paid"
     order.save()
     send_confirmation_email(order)

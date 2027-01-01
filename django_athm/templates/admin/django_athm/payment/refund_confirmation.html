@@ -18,7 +18,7 @@
 {% block content %}
 {% if payments %}
 <div class="module">
-    <h2>{% translate "Confirm Refund Operation" %}</h2>
+    <h2>{% translate "Review refunds" %}</h2>
 
     <p>{% blocktrans count count=payments|length %}Are you sure you want to refund the following payment?{% plural %}Are you sure you want to refund the following {{ count }} payments?{% endblocktrans %}</p>
 
@@ -27,15 +27,15 @@
             <tr>
                 <th>{% translate "Reference Number" %}</th>
                 <th>{% translate "Refundable Amount" %}</th>
-                <th>{% translate "Status" %}</th>
+                <th>{% translate "Total" %}</th>
             </tr>
         </thead>
         <tbody>
         {% for payment in payments %}
             <tr>
-                <td><strong>{{ payment.reference_number|default:payment.ecommerce_id }}</strong></td>
-                <td>${{ payment.refundable_amount }}</td>
-                <td>{{ payment.get_status_display }}</td>
+                <td><strong>{{ payment.reference }}</strong></td>
+                <td>${{ payment.amount }}</td>
+                <td>${{ payment.total }}</td>
             </tr>
         {% endfor %}
         </tbody>
@@ -43,14 +43,14 @@
 
     <form method="post">
         {% csrf_token %}
-        {% for obj in queryset %}
-            <input type="hidden" name="{{ action_checkbox_name }}" value="{{ obj.pk }}">
+        {% for obj in payments %}
+            <input type="hidden" name="{{ action_checkbox_name }}" value="{{ obj.id }}">
         {% endfor %}
         <input type="hidden" name="action" value="refund_selected_payments">
-        <input type="hidden" name="confirm" value="yes">
+        <input type="hidden" name="confirm" value="{{ confirmation }}">
 
         <div class="submit-row">
-            <input type="submit" value="{% translate 'Yes, refund these payments' %}" class="default">
+            <input type="submit" value="{% translate 'Confirm refunds' %}" class="default">
             <a href="{% url opts|admin_urlname:'changelist' %}" class="button cancel-link deletelink">{% translate 'No, cancel' %}</a>
         </div>
     </form>

@@ -25,10 +25,12 @@ Set this if URL auto-detection doesn't work (e.g., behind a reverse proxy).
 
 The `athm_button` template tag renders the ATH Móvil checkout button.
 
+<!-- {% raw %} -->
 ```django
 {% load django_athm %}
 {% athm_button ATHM_CONFIG %}
 ```
+<!-- {% endraw %} -->
 
 ### Required Fields
 
@@ -40,6 +42,7 @@ The `athm_button` template tag renders the ATH Móvil checkout button.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
+| `order_id` | str | UUID per render | Unique merchant order ID shared across page loads |
 | `subtotal` | Decimal | - | Subtotal before tax |
 | `tax` | Decimal | - | Tax amount |
 | `metadata_1` | str | "" | Custom metadata (max 40 chars) |
@@ -109,7 +112,13 @@ All endpoints under `django_athm:` namespace.
 | `/api/authorize/` | POST | Confirms payment |
 | `/api/cancel/` | POST | Cancels pending payment |
 
-Initiation, authorization and cancellation require CSRF protection. Use the session that initiated checkout, and poll status until it returns `CONFIRM` before requesting authorization. An early authorization request returns HTTP 409. A failed cancellation leaves the session token available for another attempt.
+Render the button with a request and a server-side session. The signed order expires after ten minutes and works only in that session. Keep checkout pages out of shared caches.
+
+Give each order a unique `order_id` and reuse it when the page reloads. If you omit it, Django treats each page load as a new purchase.
+
+For a custom checkout, send only `checkout` and `phone_number` to the initiation endpoint. Copy `checkout` from the button's `data-athm-checkout` attribute. Include the CSRF token with every POST and keep the same session throughout checkout.
+
+Wait for `CONFIRM` before authorizing. If a request times out or returns HTTP 409, [check the outcome](services.md#uncertain-outcomes) before retrying.
 
 ## Management Commands
 

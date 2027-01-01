@@ -5,16 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 2.0.0rc1
 
-### Upgrade notes
+### Payment safety
 
-- Requires Python 3.11+, Django 5.2.20+ and `athm` 0.5.x. No model migrations are needed.
-- Run `collectstatic` for the optional button. Use server-side sessions, send the CSRF token and poll for `CONFIRM` before authorization. Cancellation now checks the initiating session.
-- Grant `change_payment` for admin refunds and `change_webhookevent` for replay or installation. These permissions do not enable direct editing.
-- Malformed webhook requests no longer reserve an event key. Processing failures return 503. The first matching webhook sends its signal after commit even when the corresponding API call has already saved the result.
-- Timestamps without offsets use Puerto Rico time. Existing rows are unchanged. Reconciliation returns a failing exit status for unresolved rows.
-- The internal `safe_decimal` and `validate_total` helpers were removed. Checkout uses Django decimal fields and the SDK validates payment requests.
+- Django records each payment request before sending it to ATH Móvil. If the outcome is unknown, Django blocks further authorizations, cancellations and refunds for that payment.
+- Django signs each order for the current session. Reuse the same `order_id` when a customer reloads checkout.
+- Admins have five minutes to confirm the refunds they reviewed. Payment history shows who issued each refund, the amount and the refund ID.
+- Django checks payment notices against ATH Móvil and ATH Business. A refund notice updates the total refunded without creating a second refund.
+
+### Breaking changes
+
+- Custom checkout clients must send the signed `checkout` value and `phone_number`. Use server-side sessions and CSRF protection.
+- Pass `order_id` to `PaymentService.initiate()` and `idempotency_key` when you specify a refund amount. Call payment operations outside `atomic()`.
+- Django sends `refund_sent` only after it saves a refund issued through the API. Partial refunds can share an ATH Móvil reference.
+- Grant `change_payment` for admin refunds and `change_webhookevent` for webhook replay or installation.
+- The package requires Python 3.11+, Django 5.2.20+ and `athm` 0.5.x. It no longer provides the internal `safe_decimal` and `validate_total` helpers.
+
+### Upgrade
+
+Stop the old workers. Run `python manage.py migrate django_athm` and `python manage.py collectstatic` before starting the new version. Check any earlier timeouts in ATH Business before retrying. Migration 0003 has no record of those requests.
 
 ## 1.0.2 (2026-01-12)
 

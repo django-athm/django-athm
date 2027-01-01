@@ -42,7 +42,7 @@
 
     <form method="post">
         {% csrf_token %}
-        {% for obj in queryset %}
+        {% for obj in webhooks %}
             <input type="hidden" name="{{ action_checkbox_name }}" value="{{ obj.pk }}">
         {% endfor %}
         <input type="hidden" name="action" value="reprocess_events">

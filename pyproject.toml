@@ -7,7 +7,7 @@ module-root = ""
 
 [project]
 name = "django-athm"
-version = "1.0.2"
+version = "2.0.0rc1"
 description = "ATH Móvil checkout, webhooks, refunds and reconciliation for Django"
 readme = "README.md"
 license = "MIT"
@@ -45,7 +45,7 @@ dependencies = [
 
 [dependency-groups]
 browser = ["playwright"]
-release = ["git-cliff", "twine"]
+release = ["twine"]
 postgres = ["psycopg[binary]>=3.2"]
 docs = ["mkdocs>=1.6,<2"]
 dev = [
@@ -90,7 +90,7 @@ show_missing = true
 
 [tool.commitizen]
 name = "cz_conventional_commits"
-version = "1.0.2"
+version = "2.0.0rc1"
 version_files = [
     "django_athm/__init__.py:__version__",
     "pyproject.toml:version"

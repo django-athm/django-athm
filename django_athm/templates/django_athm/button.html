@@ -5,12 +5,7 @@
 
 <div
     data-athm-container
-    data-athm-total="{{ total }}"
-    data-athm-subtotal="{{ subtotal }}"
-    data-athm-tax="{{ tax }}"
-    data-athm-metadata1="{{ metadata_1 }}"
-    data-athm-metadata2="{{ metadata_2 }}"
-    data-athm-items="{{ items_json }}"
+    data-athm-checkout="{{ checkout }}"
     data-athm-success-url="{{ success_url }}"
     data-athm-failure-url="{{ failure_url }}"
     data-athm-poll-interval="{{ poll_interval }}000"
@@ -21,12 +16,9 @@
     data-athm-cancel-url="{{ cancel_url }}"
     data-athm-csrf-token="{{ csrf_token }}"
     data-athm-language="{{ language }}"
-    data-athm-error-timeout="{% trans 'Payment timed out. Please try again.' %}"
+    data-athm-unknown="{% trans 'We could not confirm the payment. Check ATH Móvil before trying again.' %}"
     data-athm-error-cancelled="{% trans 'Payment was cancelled.' %}"
     data-athm-error-expired="{% trans 'Payment expired. Please try again.' %}"
-    data-athm-error-initiate="{% trans 'Could not connect to ATH Móvil. Please try again.' %}"
-    data-athm-error-status="{% trans 'Could not reach ATH Móvil. Please try again.' %}"
-    data-athm-error-authorize="{% trans 'ATH Móvil could not complete your payment. Please try again.' %}"
     data-athm-confirm-cancel="{% trans 'Cancel this payment?' %}"
     class="athm-container athm-theme-{{ theme }}"
 >

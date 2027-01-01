@@ -2,6 +2,7 @@ import logging
 import uuid
 from collections import Counter
 from datetime import datetime
+from decimal import Decimal
 
 from athm.models import TransactionRecord
 from django.core.management.base import BaseCommand, CommandError
@@ -9,7 +10,8 @@ from django.db import transaction
 
 from django_athm.models import Payment
 from django_athm.services import ClientService, PaymentService
-from django_athm.utils import transaction_time
+from django_athm.services.payment_service import validate_balance
+from django_athm.utils import reference_query, transaction_time
 
 logger = logging.getLogger(__name__)
 
@@ -71,11 +73,13 @@ class Command(BaseCommand):
     @staticmethod
     @transaction.atomic
     def _sync(row: TransactionRecord, dry_run: bool) -> str:
-        payment = (
-            Payment.objects.select_for_update()
-            .filter(reference_number=row.reference_number)
-            .first()
-        )
+        validate_balance(row.total, row.total_refunded_amount or Decimal(0))
+        try:
+            payment = Payment.objects.select_for_update().get(
+                reference_query(row.reference_number)
+            )
+        except Payment.DoesNotExist:
+            payment = None
         fields = {
             "status": Payment.Status.COMPLETED,
             "transaction_date": transaction_time(row.date),
@@ -109,6 +113,7 @@ class Command(BaseCommand):
             else:
                 Payment.objects.create(
                     ecommerce_id=uuid.uuid4(),
+                    report_only=True,
                     reference_number=row.reference_number,
                     total=row.total,
                     subtotal=row.subtotal or 0,

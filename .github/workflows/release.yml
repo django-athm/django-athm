@@ -33,7 +33,14 @@ jobs:
       - run: uv run --no-sync pytest
       - run: uv build --no-sources
       - run: uv run --no-sync twine check --strict dist/*
-      - run: uv run --no-sync git-cliff --latest -o RELEASE_NOTES.md
+      - name: Extract the changelog for this version
+        run: |
+          awk -v heading="## $(uv version --short)" '
+            /^## / && found { exit }
+            $0 == heading { found = 1; next }
+            found { print }
+          ' CHANGELOG.md > RELEASE_NOTES.md
+          grep -q '[^[:space:]]' RELEASE_NOTES.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release

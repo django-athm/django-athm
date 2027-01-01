@@ -71,8 +71,8 @@ msgid "Client"
 msgstr "Cliente"
 
 #: django_athm/admin.py:210
-msgid "Refund selected payments (full refund)"
-msgstr "Reembolsar pagos seleccionados (reembolso completo)"
+msgid "Refund the remaining balance on selected payments"
+msgstr "Reembolsar el saldo disponible de los pagos seleccionados"
 
 #: django_athm/admin.py:240
 #: django_athm/templates/admin/django_athm/payment/refund_confirmation.html:14
@@ -141,8 +141,8 @@ msgid "Webhook URL"
 msgstr "URL del webhook"
 
 #: django_athm/admin.py:566
-msgid "Auto-detected from current request. Must use HTTPS."
-msgstr "Auto-detectada de la solicitud actual. Debe usar HTTPS."
+msgid "Check the webhook URL for this site. Use HTTPS."
+msgstr "Verifica la URL del webhook de este sitio. Usa HTTPS."
 
 #: django_athm/admin.py:585
 msgid "Webhook installed"
@@ -357,24 +357,24 @@ msgid "Home"
 msgstr "Inicio"
 
 #: django_athm/templates/admin/django_athm/payment/refund_confirmation.html:21
-msgid "Confirm Refund Operation"
-msgstr "Confirmar operación de reembolso"
+msgid "Review refunds"
+msgstr "Revisa los reembolsos"
 
 #: django_athm/templates/admin/django_athm/payment/refund_confirmation.html:23
 #, python-format
 msgid "Are you sure you want to refund the following payment?"
 msgid_plural ""
 "Are you sure you want to refund the following %(count)s payments?"
-msgstr[0] "Esta seguro que desea reembolsar el siguiente pago?"
-msgstr[1] "Esta seguro que desea reembolsar los siguientes %(count)s pagos?"
+msgstr[0] "¿Quieres reembolsar este pago?"
+msgstr[1] "¿Quieres reembolsar estos %(count)s pagos?"
 
 #: django_athm/templates/admin/django_athm/payment/refund_confirmation.html:28
 msgid "Reference Number"
 msgstr "Número de referencia"
 
 #: django_athm/templates/admin/django_athm/payment/refund_confirmation.html:53
-msgid "Yes, refund these payments"
-msgstr "Sí, reembolsar estos pagos"
+msgid "Confirm refunds"
+msgstr "Confirmar reembolsos"
 
 #: django_athm/templates/admin/django_athm/payment/refund_confirmation.html:54
 #: django_athm/templates/admin/django_athm/webhookevent/reprocess_confirmation.html:53
@@ -431,8 +431,8 @@ msgid "Yes, reprocess these webhooks"
 msgstr "Sí, reprocesar estos webhooks"
 
 #: django_athm/templates/django_athm/button.html:879
-msgid "Payment timed out. Please try again."
-msgstr "El pago expiró. Por favor intenta de nuevo."
+msgid "We could not confirm the payment. Check ATH Móvil before trying again."
+msgstr "No pudimos confirmar el pago. Verifica el estado en ATH Móvil antes de volver a intentarlo."
 
 #: django_athm/templates/django_athm/button.html:880
 msgid "Payment was cancelled."
@@ -497,6 +497,34 @@ msgstr "Pago completado"
 #: django_athm/templates/django_athm/button.html:961
 msgid "Try again"
 msgstr "Intentar de nuevo"
+
+msgid "Total"
+msgstr "Total"
+
+msgid "The selection or balance changed. Review the refunds again."
+msgstr "La selección o el saldo cambió. Revisa los reembolsos de nuevo."
+
+msgid "The refund went through. Django could not save the admin history entry."
+msgstr "El reembolso se completó. Django no pudo guardarlo en el historial de administración."
+
+msgid "Webhook installation failed"
+msgstr "No se pudo registrar el webhook"
+
+#, python-format
+msgid "Reprocessed %(processed)d events with %(errors)d errors."
+msgstr "Eventos procesados: %(processed)d. Errores: %(errors)d."
+
+#, python-format
+msgid "Refunded %d payment."
+msgid_plural "Refunded %d payments."
+msgstr[0] "Se reembolsó %d pago."
+msgstr[1] "Se reembolsaron %d pagos."
+
+#, python-format
+msgid "Check %d unconfirmed refund in ATH Business before retrying."
+msgid_plural "Check %d unconfirmed refunds in ATH Business before retrying."
+msgstr[0] "Verifica %d reembolso sin confirmar en ATH Business antes de volver a intentarlo."
+msgstr[1] "Verifica %d reembolsos sin confirmar en ATH Business antes de volver a intentarlo."
 
 #~ msgid "Transaction"
 #~ msgstr "Transaccion"

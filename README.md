@@ -16,7 +16,7 @@ _See this README in spanish: [README_ES.md](/README_ES.md)_
 
 ## Main Purpose
 
-**Webhook-driven payment and refund synchronization**. ATH Móvil sends definitive transaction data via webhooks, providing complete audit trails with fees, net amounts, and customer information.
+Django signs each order and checks payment notifications against ATH Móvil. Before issuing a refund, it checks the remaining balance in ATH Business.
 
 ## Features
 
@@ -76,7 +76,9 @@ python manage.py migrate django_athm
 
 The optional checkout button needs server-side sessions, CSRF protection and Django static files. Run `python manage.py collectstatic` when deploying. Use GNU gettext to compile translations when building from source.
 
-**Before fulfilling an order**, verify its reference, status and total against ATH Móvil and your server-side order. Customers can modify browser values. Evertec documents no webhook signature, so a callback or redirect alone cannot prove payment.
+Before fulfilling an order, match its reference, status and total to the payment in ATH Móvil. Evertec documents no webhook signature. A webhook or redirect alone cannot prove payment.
+
+Use a unique `order_id` for each order. Keep it the same across page reloads to prevent duplicate submissions.
 
 ## Quick Start (using bundled `templatetag`)
 
@@ -127,11 +129,7 @@ def handle_payment_completed(sender, payment, **kwargs):
 
 ### Webhook-Driven Synchronization
 
-Webhooks provide definitive transaction data with idempotency guarantees:
-
-```
-ATH Móvil webhook -> Idempotent processing -> Payment/Refund sync -> Django signals
-```
+Django checks each completed payment against the checkout and the ATH Business transaction. A refund notice updates the total refunded. See [how to check an uncertain refund](docs/services.md#uncertain-outcomes) before retrying.
 
 ### Optional Modal Payment Flow
 
@@ -257,7 +255,7 @@ from django_athm.signals import (
     payment_completed,  # Payment successful (webhook)
     payment_cancelled,  # Payment cancelled (webhook)
     payment_expired,    # Payment expired (webhook)
-    refund_sent,        # Refund processed (webhook)
+    refund_sent,        # Refund confirmed by the API
 )
 ```
 
