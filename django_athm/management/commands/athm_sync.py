@@ -2,6 +2,7 @@ import logging
 import uuid
 from collections import Counter
 from datetime import datetime
+from decimal import Decimal
 
 from athm.models import TransactionRecord
 from django.core.management.base import BaseCommand, CommandError
@@ -72,10 +73,7 @@ class Command(BaseCommand):
     @staticmethod
     @transaction.atomic
     def _sync(row: TransactionRecord, dry_run: bool) -> str:
-        validate_balance(
-            row.total,
-            row.total_refunded_amount if row.total_refunded_amount is not None else 0,
-        )
+        validate_balance(row.total, row.total_refunded_amount or Decimal(0))
         try:
             payment = Payment.objects.select_for_update().get(
                 reference_query(row.reference_number)

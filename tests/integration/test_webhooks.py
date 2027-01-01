@@ -45,10 +45,20 @@ def test_corrected_delivery_after_report_binds_only_verified_checkout(
     imported = Payment.objects.get(report_only=True)
     assert imported.reference_number == provider["referenceNumber"].split("-")[1]
     assert not imported.is_refundable
+    imported.total = 4
+    imported.save()
+    assert deliver(payload) == 503
+    payment.refresh_from_db()
+    assert payment.status == "CONFIRM" and payment.reference_number is None
+    imported.refresh_from_db()
+    imported.total = 3
+    imported.total_refunded_amount = 1
+    imported.save()
     assert deliver(payload) == deliver(payload) == 200
     payment.refresh_from_db()
     call_command("athm_sync", from_date="2025-12-08", to_date="2025-12-08")
     assert Payment.objects.get().reference_number == provider["referenceNumber"]
+    assert payment.refundable_amount == 2
     assert payment.is_successful and payment.net_amount == Decimal("2.93")
     assert payment.client.phone_number == "7875551234"
     assert payment.customer_email == provider["email"]

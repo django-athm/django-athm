@@ -55,23 +55,13 @@ class WebhookProcessor:
             return
         payload = payload or event.payload
         data = parse_webhook(payload)
-        is_payment = event.event_type.startswith("ecommerce_") and data.ecommerce_id
+        is_payment = event.event_type.startswith("ecommerce_") and bool(
+            data.ecommerce_id
+        )
         is_refund = event.event_type == WebhookEvent.Type.REFUND_SENT
+
         if is_payment:
-            verified = PaymentService.find(UUID(data.ecommerce_id))
-            if verified.total != data.total:
-                raise ValueError("Webhook amount differs from checkout")
-            if data.status == "completed":
-                if (
-                    verified.ecommerce_status != Payment.Status.COMPLETED
-                    or not verified.reference_number
-                    or data.reference_number
-                    not in merchant_references(verified.reference_number)
-                ):
-                    raise ValueError("Unverified payment")
-                row = PaymentService.ledger(verified.reference_number, verified.total)
-            elif verified.ecommerce_status not in Payment.TERMINAL_STATUSES:
-                raise ValueError("Unverified cancellation")
+            verified, row = cls._verify_checkout(data)
         elif is_refund:
             payment, refund = cls._original(data)
             row = PaymentService.ledger(payment.reference_number, payment.total)
@@ -105,6 +95,23 @@ class WebhookProcessor:
                     ).first()
             event.processed = True
             event.save()
+
+    @staticmethod
+    def _verify_checkout(data: WebhookPayload):
+        checkout = PaymentService.find(UUID(data.ecommerce_id))
+        if checkout.total != data.total:
+            raise ValueError("Webhook amount differs from checkout")
+        if data.status != "completed":
+            if checkout.ecommerce_status not in Payment.TERMINAL_STATUSES:
+                raise ValueError("Unverified cancellation")
+            return checkout, None
+
+        reference = checkout.reference_number
+        if checkout.ecommerce_status != Payment.Status.COMPLETED or not reference:
+            raise ValueError("Unverified payment")
+        if data.reference_number not in merchant_references(reference):
+            raise ValueError("Webhook reference differs from checkout")
+        return checkout, PaymentService.ledger(reference, checkout.total)
 
     @staticmethod
     def _complete(verified, row):

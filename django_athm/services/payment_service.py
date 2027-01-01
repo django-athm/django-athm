@@ -5,7 +5,13 @@ from uuid import UUID
 
 from athm.client import ATHMovilClient
 from athm.exceptions import ATHMovilError
-from athm.models import PaymentItem, TransactionData, TransactionRecord
+from athm.models import (
+    PaymentItem,
+    RefundResponse,
+    RefundTransaction,
+    TransactionData,
+    TransactionRecord,
+)
 from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
@@ -44,29 +50,29 @@ def _reserve(kind, key, amount, payment=None):
         raise PaymentConflict("Operation already submitted") from exc
 
 
+def _valid_amount(amount: Decimal | None, *, minimum=Decimal("0.01"), maximum=1500):
+    if amount is None or not amount.is_finite():
+        return False
+    return minimum <= amount <= maximum and amount == round(amount, 2)
+
+
 def _transaction(response, pk):
     data = response.data
     if (
         response.status != "success"
         or not data
         or data.ecommerce_id.lower() != str(pk)
-        or data.total is None
-        or not 0 < data.total <= 1500
-        or data.total != round(data.total, 2)
+        or not _valid_amount(data.total)
     ):
         raise ATHMovilError("Invalid payment response")
     return data
 
 
 def validate_balance(total, refunded):
-    if (
-        not 0 < total <= 1500
-        or total != round(total, 2)
-        or refunded is None
-        or not 0 <= refunded <= total
-        or refunded != round(refunded, 2)
-    ):
-        raise ATHMovilError("Invalid payment balance")
+    if not _valid_amount(total):
+        raise ATHMovilError("Invalid payment total")
+    if not _valid_amount(refunded, minimum=0, maximum=total):
+        raise ATHMovilError("Invalid refund total")
 
 
 class PaymentService:
@@ -196,73 +202,17 @@ class PaymentService:
     @staticmethod
     @transaction.atomic
     def apply_status(data: TransactionData, *, allow_create=False) -> Payment:
-        pk = UUID(data.ecommerce_id)
-        payments = Payment.objects.select_for_update()
-        if allow_create:
-            payment, _ = payments.get_or_create(
-                pk=pk,
-                defaults={
-                    "total": data.total,
-                    "subtotal": data.subtotal or 0,
-                    "tax": data.tax or 0,
-                    "metadata_1": data.metadata1,
-                    "metadata_2": data.metadata2,
-                },
-            )
-        else:
-            payment = payments.get(pk=pk)
-        if data.total != payment.total:
-            raise ATHMovilError("Payment total changed")
+        """Apply a verified checkout update. Only completion can supersede a final status."""
+        payment = _locked_checkout(data, allow_create=allow_create)
         status = data.ecommerce_status
+
         if status == Payment.Status.COMPLETED:
-            ref = data.reference_number
-            if (
-                not ref
-                or not ref.strip()
-                or payment.reference_number not in (None, ref)
-            ):
-                raise ATHMovilError("Conflicting payment reference")
-            try:
-                prior = payments.exclude(pk=pk).get(reference_query(ref))
-            except Payment.DoesNotExist:
-                prior = None
-            if prior:
-                if not prior.report_only or prior.total != payment.total:
-                    raise ATHMovilError("Reference belongs to another checkout")
-                payment.total_refunded_amount = max(
-                    payment.total_refunded_amount, prior.total_refunded_amount
-                )
-                payment.client = prior.client
-                payment.customer_phone = prior.customer_phone
-                payment.customer_email = prior.customer_email
-                payment.customer_name = prior.customer_name
-                payment.fee = prior.fee
-                payment.net_amount = prior.net_amount
-                payment.transaction_date = prior.transaction_date
-                deleted, _ = prior.delete()
-                if deleted != 1:
-                    raise PaymentConflict("Report entry has dependent records")
-            payment.reference_number = ref
-            if data.total_refunded_amount is not None:
-                validate_balance(payment.total, data.total_refunded_amount)
-                payment.total_refunded_amount = max(
-                    payment.total_refunded_amount, data.total_refunded_amount
-                )
-            if data.transaction_date:
-                payment.transaction_date = transaction_time(data.transaction_date)
-            payment.daily_transaction_id = (
-                data.daily_transaction_id or payment.daily_transaction_id
-            )
-            payment.business_name = data.business_name or payment.business_name
-            if data.fee is not None:
-                payment.fee = data.fee
-            if data.net_amount is not None:
-                payment.net_amount = data.net_amount
-        elif payment.status in Payment.TERMINAL_STATUSES or status in (
-            Payment.Status.OPEN,
-            payment.status,
-        ):
+            _apply_completion(payment, data)
+        elif payment.status in Payment.TERMINAL_STATUSES:
             return payment
+        elif status in (Payment.Status.OPEN, payment.status):
+            return payment
+
         payment.status = status
         payment.save()
         if status in Payment.TERMINAL_STATUSES:
@@ -407,96 +357,198 @@ class PaymentService:
         *,
         idempotency_key: str | None = None,
     ) -> Refund:
+        """Reserve the refund before submission. Leave it pending on any uncertainty."""
+        operation = cls._reserve_refund(payment, amount, idempotency_key)
+        message = message[:50]
+        with cls.get_client() as client:
+            response = client.refund_payment(
+                reference_number=operation.payment.reference_number,
+                amount=str(operation.amount),
+                message=message,
+            )
+        confirmed = _confirmed_refund(response, operation)
+        return _record_refund(operation, confirmed, message)
+
+    @classmethod
+    def _reserve_refund(cls, payment, amount, idempotency_key) -> Operation:
         if amount is not None:
-            if not amount.is_finite() or amount <= 0 or amount != round(amount, 2):
-                raise ValueError("Refund amount must be positive whole cents")
+            if not _valid_amount(amount):
+                raise ValueError(
+                    "Refunds must be between $0.01 and $1,500 in whole cents"
+                )
             if not idempotency_key:
-                raise ValueError("An idempotency key is required for partial refunds")
+                raise ValueError(
+                    "An explicit refund amount requires an idempotency key"
+                )
         if not payment.is_refundable:
             raise PaymentConflict("Payment is not refundable")
         balance = cls.verified_balance(payment)
+        if payment.total_refunded_amount != balance:
+            raise PaymentConflict("Check the refunded amount in ATH Business")
+
         with _claim():
-            current = Payment.objects.select_for_update().get(pk=payment.pk)
-            if (
-                not current.is_refundable
-                or current.reference_number != payment.reference_number
-                or current.total != payment.total
-                or current.total_refunded_amount != balance
-                or current.total_refunded_amount != payment.total_refunded_amount
-            ):
-                raise PaymentConflict(
-                    "Refund balance changed. Reconcile before submitting."
-                )
-            payment = current
-            available = payment.total - payment.total_refunded_amount
+            current = _lock_same_checkout(payment)
+            if not current.is_refundable or current.total_refunded_amount != balance:
+                raise PaymentConflict("The refundable balance changed")
+
+            available = current.total - balance
             if amount is None:
                 amount = available
             if amount > available:
                 raise ValueError("Refund exceeds available balance")
-            op = _reserve(
+            return _reserve(
                 Operation.Kind.REFUND,
-                f"{payment.pk}:{idempotency_key or 'full'}",
+                f"{current.pk}:{idempotency_key or 'full'}",
                 amount,
-                payment,
+                current,
             )
 
-        message = message[:50]
-        with cls.get_client() as client:
-            response = client.refund_payment(
-                reference_number=payment.reference_number,
-                amount=str(amount),
-                message=message,
-            )
-        data = response.data.refund
-        original = response.data.original_transaction
-        cumulative = op.refunded_before + amount
-        if (
-            response.status != "success"
-            or not data.reference_number
-            or not data.reference_number.strip()
-            or data.transaction_type not in (None, "REFUND")
-            or data.status != "COMPLETED"
-            or data.refunded_amount != amount
-            or original.transaction_type not in (None, "PAYMENT", "ECOMMERCE")
-            or original.status != "COMPLETED"
-            or original.total != payment.total
-            or original.reference_number
-            not in merchant_references(payment.reference_number)
-            or original.total_refunded_amount != cumulative
-        ):
-            raise ATHMovilError("Refund response did not confirm the requested payment")
-        with transaction.atomic():
-            current = Payment.objects.select_for_update().get(pk=payment.pk)
-            if (
-                current.reference_number != payment.reference_number
-                or current.total != payment.total
-                or current.total_refunded_amount not in (op.refunded_before, cumulative)
-            ):
-                raise PaymentConflict("Payment changed during refund")
-            op.refresh_from_db(from_queryset=Operation.objects.select_for_update())
-            if op.finished_at:
-                raise PaymentConflict("Refund already reconciled")
-            refund = Refund.objects.create(
-                payment=current,
-                reference_number=data.reference_number,
-                daily_transaction_id=data.daily_transaction_id or "",
-                amount=amount,
-                message=message,
-                customer_name=data.name or "",
-                customer_phone=data.phone_number or "",
-                customer_email=data.email or "",
-                client=current.client,
-                transaction_date=transaction_time(data.date)
-                if data.date
-                else timezone.now(),
-            )
-            current.total_refunded_amount = cumulative
-            current.save(update_fields=["total_refunded_amount", "updated_at"])
-            op.finished_at = timezone.now()
-            op.save(update_fields=["finished_at"])
-            transaction.on_commit(
-                lambda: refund_sent.send_robust(
-                    sender=Refund, refund=refund, payment=current
-                )
-            )
-        return refund
+
+def _locked_checkout(data: TransactionData, *, allow_create: bool) -> Payment:
+    pk = UUID(data.ecommerce_id)
+    payments = Payment.objects.select_for_update()
+    if allow_create:
+        payment, _ = payments.get_or_create(
+            pk=pk,
+            defaults={
+                "total": data.total,
+                "subtotal": data.subtotal or 0,
+                "tax": data.tax or 0,
+                "metadata_1": data.metadata1,
+                "metadata_2": data.metadata2,
+            },
+        )
+    else:
+        payment = payments.get(pk=pk)
+    if payment.total != data.total:
+        raise ATHMovilError("Payment total changed")
+    return payment
+
+
+def _apply_completion(payment: Payment, data: TransactionData) -> None:
+    reference = data.reference_number
+    if not reference or not reference.strip():
+        raise ATHMovilError("Missing payment reference")
+    if payment.reference_number not in (None, reference):
+        raise ATHMovilError("Conflicting payment reference")
+
+    _merge_report(payment, reference)
+    payment.reference_number = reference
+    if data.total_refunded_amount is not None:
+        validate_balance(payment.total, data.total_refunded_amount)
+        payment.total_refunded_amount = max(
+            payment.total_refunded_amount, data.total_refunded_amount
+        )
+    if data.transaction_date:
+        payment.transaction_date = transaction_time(data.transaction_date)
+    if data.daily_transaction_id:
+        payment.daily_transaction_id = data.daily_transaction_id
+    if data.business_name:
+        payment.business_name = data.business_name
+    if data.fee is not None:
+        payment.fee = data.fee
+    if data.net_amount is not None:
+        payment.net_amount = data.net_amount
+
+
+def _merge_report(payment: Payment, reference: str) -> None:
+    """Reports can arrive before checkout and lack the checkout ID."""
+    others = Payment.objects.select_for_update().exclude(pk=payment.pk)
+    try:
+        report = others.get(reference_query(reference))
+    except Payment.DoesNotExist:
+        return
+
+    if not report.report_only or report.total != payment.total:
+        raise ATHMovilError("Reference belongs to another checkout")
+
+    payment.total_refunded_amount = max(
+        payment.total_refunded_amount, report.total_refunded_amount
+    )
+    payment.client_id = report.client_id
+    payment.customer_phone = report.customer_phone
+    payment.customer_email = report.customer_email
+    payment.customer_name = report.customer_name
+    payment.fee = report.fee
+    payment.net_amount = report.net_amount
+    payment.transaction_date = report.transaction_date
+    deleted, _ = report.delete()
+    if deleted != 1:
+        raise PaymentConflict("Report entry has dependent records")
+
+
+def _lock_same_checkout(payment: Payment) -> Payment:
+    current = Payment.objects.select_for_update().get(pk=payment.pk)
+    if (
+        current.reference_number != payment.reference_number
+        or current.total != payment.total
+    ):
+        raise PaymentConflict("The payment reference or total changed")
+    return current
+
+
+def _confirmed_refund(
+    response: RefundResponse, operation: Operation
+) -> RefundTransaction:
+    if response.status != "success":
+        raise ATHMovilError("ATH Móvil did not confirm the refund")
+
+    refund = response.data.refund
+    if refund.transaction_type not in (None, "REFUND") or refund.status != "COMPLETED":
+        raise ATHMovilError("Expected a completed refund")
+    if not refund.reference_number or not refund.reference_number.strip():
+        raise ATHMovilError("Missing refund reference")
+    if refund.refunded_amount != operation.amount:
+        raise ATHMovilError("Refund amount differs from the requested amount")
+
+    original = response.data.original_transaction
+    payment = operation.payment
+    if (
+        original.transaction_type not in (None, "PAYMENT", "ECOMMERCE")
+        or original.status != "COMPLETED"
+    ):
+        raise ATHMovilError("Expected a completed payment")
+    if original.reference_number not in merchant_references(payment.reference_number):
+        raise ATHMovilError("Refund belongs to another payment")
+    if original.total != payment.total:
+        raise ATHMovilError("Original payment total changed")
+    if original.total_refunded_amount != operation.refunded_before + operation.amount:
+        raise ATHMovilError("Unexpected refund balance")
+    return refund
+
+
+@transaction.atomic
+def _record_refund(
+    operation: Operation, data: RefundTransaction, message: str
+) -> Refund:
+    payment = _lock_same_checkout(operation.payment)
+    cumulative = operation.refunded_before + operation.amount
+    # A verified webhook may have already applied this refund.
+    if payment.total_refunded_amount not in (operation.refunded_before, cumulative):
+        raise PaymentConflict("Refund balance changed during submission")
+    operation.refresh_from_db(
+        fields=["finished_at"], from_queryset=Operation.objects.select_for_update()
+    )
+    if operation.finished_at:
+        raise PaymentConflict("Refund already reconciled")
+
+    refund = Refund.objects.create(
+        payment=payment,
+        reference_number=data.reference_number,
+        daily_transaction_id=data.daily_transaction_id or "",
+        amount=operation.amount,
+        message=message,
+        customer_name=data.name or "",
+        customer_phone=data.phone_number or "",
+        customer_email=data.email or "",
+        client_id=payment.client_id,
+        transaction_date=transaction_time(data.date) if data.date else timezone.now(),
+    )
+    payment.total_refunded_amount = cumulative
+    payment.save(update_fields=["total_refunded_amount", "updated_at"])
+    operation.finished_at = timezone.now()
+    operation.save(update_fields=["finished_at"])
+    transaction.on_commit(
+        lambda: refund_sent.send_robust(sender=Refund, refund=refund, payment=payment)
+    )
+    return refund

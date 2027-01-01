@@ -80,21 +80,21 @@ def test_conflicting_requests_while_authorization_is_in_flight(client, athm_http
     assert Payment.objects.get().reference_number == "paid"
 
 
-def refund_response(row, amount, cumulative):
-    return httpx.Response(
-        200,
-        json={
-            "status": "success",
-            "data": {
-                "refund": {
-                    "referenceNumber": row["referenceNumber"],
-                    "refundedAmount": amount,
-                    "status": "COMPLETED",
-                },
-                "originalTransaction": {**row, "totalRefundedAmount": cumulative},
-            },
+def refund_response(row, amount, cumulative, *, refund=None, original=None):
+    data = {
+        "refund": {
+            "referenceNumber": row["referenceNumber"],
+            "refundedAmount": amount,
+            "status": "COMPLETED",
+            **(refund or {}),
         },
-    )
+        "originalTransaction": {
+            **row,
+            "totalRefundedAmount": cumulative,
+            **(original or {}),
+        },
+    }
+    return httpx.Response(200, json={"status": "success", "data": data})
 
 
 def test_two_partial_refunds_with_same_provider_reference(
@@ -147,7 +147,18 @@ def test_two_partial_refunds_with_same_provider_reference(
 
 
 @pytest.mark.parametrize(
-    "failure", ["lost", "wrong_total", "wrong_balance", "database"]
+    "failure",
+    [
+        "lost",
+        "database",
+        {"refund": {"status": "PENDING"}},
+        {"refund": {"referenceNumber": " "}},
+        {"refund": {"refundedAmount": 2}},
+        {"original": {"referenceNumber": "another-payment"}},
+        {"original": {"status": "CANCEL"}},
+        {"original": {"total": 8}},
+        {"original": {"totalRefundedAmount": 7}},
+    ],
 )
 def test_unresolved_refund_blocks_all_retries(athm_http, provider, mocker, failure):
     payment = Payment.objects.create(
@@ -159,15 +170,15 @@ def test_unresolved_refund_blocks_all_retries(athm_http, provider, mocker, failu
     payment.refresh_from_db()
     with transaction.atomic(), pytest.raises(RuntimeError):
         PaymentService.refund(payment)
-    result = refund_response(
-        {**provider, "total": 8 if failure == "wrong_total" else 3},
-        1,
-        7 if failure == "wrong_balance" else 1,
-    )
-    if failure == "database":
+    if failure == "lost":
+        result = httpx.ReadTimeout("lost")
+    elif failure == "database":
         mocker.patch.object(
             Refund.objects, "create", side_effect=IntegrityError("local write failed")
         )
+        result = refund_response(provider, 1, 1)
+    else:
+        result = refund_response(provider, 1, 1, **failure)
     athm_http.reset_mock()
     lookup = athm_http.side_effect
     athm_http.side_effect = [
@@ -179,7 +190,7 @@ def test_unresolved_refund_blocks_all_retries(athm_http, provider, mocker, failu
             },
         ),
         httpx.Response(200, json=[provider]),
-        httpx.ReadTimeout("lost") if failure == "lost" else result,
+        result,
     ]
     with pytest.raises((IntegrityError, ATHMovilError)):
         PaymentService.refund(payment, Decimal("1"), idempotency_key="return-1")
@@ -228,6 +239,9 @@ def test_refund_never_submits_against_an_unverified_balance(provider, athm_http)
             }
         ],
         [{**provider, "referenceNumber": provider["referenceNumber"][-12:]}],
+        [{**provider, "totalRefundedAmount": None}],
+        [{**provider, "totalRefundedAmount": "0.001"}],
+        [{**provider, "totalRefundedAmount": "-0.01"}],
         [{**provider, "totalRefundedAmount": 4}],
         [{**provider, "totalRefundedAmount": 1}],
     ):
