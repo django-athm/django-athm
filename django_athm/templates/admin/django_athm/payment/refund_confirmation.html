@@ -18,7 +18,7 @@
 {% block content %}
 {% if payments %}
 <div class="module">
-    <h2>{% translate "Confirm Refund Operation" %}</h2>
+    <h2>{% translate "Review refunds" %}</h2>
 
     <p>{% blocktrans count count=payments|length %}Are you sure you want to refund the following payment?{% plural %}Are you sure you want to refund the following {{ count }} payments?{% endblocktrans %}</p>
 
@@ -31,11 +31,11 @@
             </tr>
         </thead>
         <tbody>
-        {% for pk, reference, total, amount in payments %}
+        {% for payment in payments %}
             <tr>
-                <td><strong>{{ reference }}</strong></td>
-                <td>${{ amount }}</td>
-                <td>${{ total }}</td>
+                <td><strong>{{ payment.reference }}</strong></td>
+                <td>${{ payment.amount }}</td>
+                <td>${{ payment.total }}</td>
             </tr>
         {% endfor %}
         </tbody>
@@ -44,13 +44,13 @@
     <form method="post">
         {% csrf_token %}
         {% for obj in payments %}
-            <input type="hidden" name="{{ action_checkbox_name }}" value="{{ obj.0 }}">
+            <input type="hidden" name="{{ action_checkbox_name }}" value="{{ obj.id }}">
         {% endfor %}
         <input type="hidden" name="action" value="refund_selected_payments">
         <input type="hidden" name="confirm" value="{{ confirmation }}">
 
         <div class="submit-row">
-            <input type="submit" value="{% translate 'Yes, refund these payments' %}" class="default">
+            <input type="submit" value="{% translate 'Confirm refunds' %}" class="default">
             <a href="{% url opts|admin_urlname:'changelist' %}" class="button cancel-link deletelink">{% translate 'No, cancel' %}</a>
         </div>
     </form>

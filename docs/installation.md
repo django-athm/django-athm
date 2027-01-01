@@ -63,9 +63,11 @@ python manage.py migrate django_athm
 
 ## Upgrading from 1.x
 
-Drain old workers before enabling the new checkout. Apply migration `0003_payment_operations` and deploy the matching templates and static files together. Old unsigned initiation payloads will be rejected. [Custom integrations](services.md) need an order ID for initiation and a stable key for each partial refund.
+Stop the old workers. Apply migration `0003_payment_operations` and deploy the new templates and static files together. Django rejects unsigned checkout requests. [Custom integrations](services.md) need a unique order ID and a separate key for each partial refund.
 
-The migration cannot identify requests that timed out before the operation log existed. Reconcile those against ATH Business first. It also cannot distinguish legacy report-generated IDs from real checkouts. Verify any conflicting reference with the merchant before correcting historical records. Never mark an actual checkout as a temporary report entry.
+Check earlier timeouts in ATH Business before retrying. Migration 0003 has no record of those requests.
+
+Older reports used temporary IDs that the migration cannot distinguish from checkout IDs. Check conflicting references in ATH Business before editing old records. Never mark a real checkout as `report_only`.
 
 ## Install Webhook URL
 

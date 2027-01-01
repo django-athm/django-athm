@@ -1,18 +1,14 @@
 # Signals
 
-Django signals notify your application of payment events. Use them to trigger business logic like confirmation emails, order status updates, or logging.
+Django sends payment signals after it verifies a webhook and commits the changes. The first verified webhook can trigger a signal even if authorization already saved the payment. Duplicate deliveries do not trigger it again.
 
-Payment signals run after a verified webhook commits. The first matching webhook can notify receivers even if authorization already saved the payment. Repeated deliveries of that event do not send another signal.
+If Django receives both cancellation and expiry notices, only the first verified notice triggers a signal. A later verified completion takes precedence. Check the amount and refund balance before fulfilling an order. A completion notice can arrive after a refund.
 
-If cancellation and expiry notices arrive for one checkout, only the first verified notice fires a signal. A later verified completion takes precedence. Before fulfilling an order, check the recorded amount and refund balance because a completion notice can arrive after a refund.
+Django sends `refund_sent` after it commits a refund issued through the API. External notices update the total refunded. That total alone cannot identify an individual refund.
 
-`refund_sent` runs after a successful local API refund commits. External refund notices update the verified balance only. A cumulative total cannot identify an individual refund.
+Django logs receiver errors through `django.dispatch`. The payment or refund stays committed. Make each handler safe to run twice. Retry only the work that failed, such as sending an email.
 
-Django logs receiver exceptions through `django.dispatch`. A failed receiver leaves the transaction committed. Retry the failed side effect separately.
-
-Django logs receiver exceptions via `send_robust()`. Processing remains committed. Keep handlers idempotent and arrange retries separately for critical work. Validate the order and transaction independently before shipping goods.
-
-## Available Signals
+## Available signals
 
 | Signal | When Fired | Arguments |
 |--------|------------|-----------|

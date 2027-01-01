@@ -16,6 +16,7 @@ from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils.html import format_html, format_html_join
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext
 
 from django_athm.models import Client, Payment, Refund, WebhookEvent
 from django_athm.services.payment_service import PaymentService
@@ -181,93 +182,112 @@ class PaymentAdmin(ReadOnlyAdmin):
         return super().changelist_view(request, extra_context)
 
     @admin.action(
-        permissions=["operate"], description=_("Refund selected payments (full refund)")
+        permissions=["operate"],
+        description=_("Refund the remaining balance on selected payments"),
     )
     def refund_selected_payments(
         self, request: HttpRequest, queryset: QuerySet[Payment]
     ) -> TemplateResponse | None:
-        refundable = [p for p in queryset.order_by("pk") if p.is_refundable]
+        payments = [p for p in queryset.order_by("pk") if p.is_refundable]
         snapshot = [
-            [
-                str(p.pk),
-                p.reference_number,
-                str(p.total),
-                str(p.total - p.total_refunded_amount),
-            ]
-            for p in refundable
+            {
+                "id": str(p.pk),
+                "reference": p.reference_number,
+                "total": str(p.total),
+                "amount": str(p.total - p.total_refunded_amount),
+            }
+            for p in payments
         ]
         salt = f"athm.refund.{request.user.pk}"
-        if "confirm" in request.POST:
-            try:
-                batch, approved = signing.loads(
-                    request.POST["confirm"], salt=salt, max_age=300
-                )
-            except signing.BadSignature as exc:
-                raise PermissionDenied from exc
-            if approved != snapshot:
-                self.message_user(
-                    request,
-                    "Selection or balance changed. Review the refunds again.",
-                    messages.ERROR,
-                )
-                return None
-            success, errors = 0, 0
-            for payment in refundable:
-                try:
-                    refund = PaymentService.refund(payment, idempotency_key=batch)
-                except Exception as exc:
-                    logger.error(
-                        "Refund failed for payment %s (%s)",
-                        payment.pk,
-                        type(exc).__name__,
-                        exc_info=not isinstance(exc, ATHMovilError),
-                    )
-                    errors += 1
-                    continue
-                success += 1
-                try:
-                    self.log_change(
-                        request,
-                        payment,
-                        f"Refunded ${refund.amount} (refund {refund.pk}).",
-                    )
-                except DatabaseError:
-                    logger.exception(
-                        "Could not log completed refund %s by user %s",
-                        refund.pk,
-                        request.user.pk,
-                    )
-                    self.message_user(
-                        request,
-                        "Refund completed but admin history failed.",
-                        messages.WARNING,
-                    )
-            if success:
-                self.message_user(
-                    request, f"Refunded {success} payment(s).", messages.SUCCESS
-                )
-            if errors:
-                self.message_user(
-                    request,
-                    f"Check {errors} unconfirmed refund(s) in ATH Business before retrying.",
-                    messages.ERROR,
-                )
+        if "confirm" not in request.POST:
+            return TemplateResponse(
+                request,
+                "admin/django_athm/payment/refund_confirmation.html",
+                {
+                    **self.admin_site.each_context(request),
+                    "title": _("Confirm refund"),
+                    "payments": snapshot,
+                    "confirmation": signing.dumps(
+                        [uuid4().hex, snapshot], salt=salt, compress=True
+                    ),
+                    "opts": self.model._meta,
+                    "action_checkbox_name": helpers.ACTION_CHECKBOX_NAME,
+                },
+            )
+
+        try:
+            batch, approved = signing.loads(
+                request.POST["confirm"], salt=salt, max_age=300
+            )
+        except signing.BadSignature as exc:
+            raise PermissionDenied from exc
+        if approved != snapshot:
+            self.message_user(
+                request,
+                _("The selection or balance changed. Review the refunds again."),
+                messages.ERROR,
+            )
             return None
 
-        return TemplateResponse(
-            request,
-            "admin/django_athm/payment/refund_confirmation.html",
-            {
-                **self.admin_site.each_context(request),
-                "title": _("Confirm refund"),
-                "payments": snapshot,
-                "confirmation": signing.dumps(
-                    [uuid4().hex, snapshot], salt=salt, compress=True
+        self._issue_refunds(request, payments, batch)
+        return None
+
+    def _issue_refunds(self, request, payments, batch):
+        completed = 0
+        for payment in payments:
+            try:
+                refund = PaymentService.refund(payment, idempotency_key=batch)
+            except Exception as exc:
+                logger.error(
+                    "Could not confirm refund for payment %s (%s)",
+                    payment.pk,
+                    type(exc).__name__,
+                    exc_info=not isinstance(exc, ATHMovilError),
+                )
+                continue
+            completed += 1
+            self._log_refund(request, refund)
+
+        if completed:
+            self.message_user(
+                request,
+                ngettext("Refunded %d payment.", "Refunded %d payments.", completed)
+                % completed,
+                messages.SUCCESS,
+            )
+        unconfirmed = len(payments) - completed
+        if unconfirmed:
+            self.message_user(
+                request,
+                ngettext(
+                    "Check %d unconfirmed refund in ATH Business before retrying.",
+                    "Check %d unconfirmed refunds in ATH Business before retrying.",
+                    unconfirmed,
+                )
+                % unconfirmed,
+                messages.ERROR,
+            )
+
+    def _log_refund(self, request, refund):
+        try:
+            self.log_change(
+                request,
+                refund.payment,
+                f"Refunded ${refund.amount} (refund {refund.pk}).",
+            )
+        except DatabaseError:
+            logger.exception(
+                "Could not log completed refund %s by user %s",
+                refund.pk,
+                request.user.pk,
+            )
+            self.message_user(
+                request,
+                _(
+                    "The refund went through. Django could not save the admin history entry."
                 ),
-                "opts": self.model._meta,
-                "action_checkbox_name": helpers.ACTION_CHECKBOX_NAME,
-            },
-        )
+                messages.WARNING,
+            )
 
 
 @admin.register(Refund)
@@ -347,7 +367,7 @@ class RefundAdmin(ReadOnlyAdmin):
 class WebhookURLForm(forms.Form):
     url = forms.URLField(
         label=_("Webhook URL"),
-        help_text=_("Auto-detected from current request. Must use HTTPS."),
+        help_text=_("Check the webhook URL for this site. Use HTTPS."),
         assume_scheme="https",
         validators=[validate_webhook_url],
         widget=forms.URLInput(attrs={"class": "vURLField", "size": "80"}),

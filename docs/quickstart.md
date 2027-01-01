@@ -95,7 +95,7 @@ urlpatterns = [
 3. Customer receives push notification on ATH Móvil app
 4. Customer approves payment
 5. Django authorizes the confirmed payment and the browser can redirect to `success_url`.
-6. Independently, a verified webhook triggers `payment_completed` after commit.
+6. Django sends `payment_completed` after it verifies the webhook and commits the payment.
 
 The webhook can arrive before or after the redirect. Verify the amount, reference and payment status with ATH Móvil against your own order before fulfillment.
 

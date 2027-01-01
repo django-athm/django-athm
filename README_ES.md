@@ -16,7 +16,7 @@ _Ver este README en inglés: [README.md](/README.md)_
 
 ## Propósito Principal
 
-El servidor firma los datos del pedido. Al recibir un webhook, Django verifica la transacción con ATH Móvil antes de actualizar el pago. Para reembolsar, el saldo debe coincidir con el de ATH Business.
+Django firma cada pedido y verifica los avisos de pago con ATH Móvil. Antes de emitir un reembolso, comprueba el saldo disponible en ATH Business.
 
 ## Características
 
@@ -76,7 +76,9 @@ python manage.py migrate django_athm
 
 El botón de pago opcional requiere sesiones del lado del servidor, protección CSRF y archivos estáticos de Django. Ejecuta `python manage.py collectstatic` al desplegar. Usa GNU gettext para compilar las traducciones si instalas desde el código fuente.
 
-**Antes de entregar un pedido**, verifica la referencia, el estado y el total con ATH Móvil y con el pedido registrado en tu servidor. Configura un `order_id` estable y único para impedir solicitudes duplicadas al recargar la página. Evertec no documenta una firma para los webhooks, por lo que un aviso o una redirección por sí solos no demuestran el pago.
+Antes de entregar un pedido, compara la referencia, el estado y el total con los del pago en ATH Móvil. Evertec no documenta una firma para los webhooks. Un webhook o una redirección por sí solos no demuestran que el cliente pagó.
+
+Asigna un `order_id` único a cada pedido. Conserva ese identificador al recargar la página para evitar solicitudes duplicadas.
 
 ## Quick Start (con el `templatetag` incluído)
 
@@ -127,7 +129,7 @@ def handle_payment_completed(sender, payment, **kwargs):
 
 ### Sincronización Mediante Webhooks
 
-Al recibir un aviso de pago, Django consulta el pago y la transacción de ATH Business. Un aviso de reembolso actualiza el saldo acumulado. Consulta la [guía de operaciones y recuperación](docs/services.md) antes de habilitar reembolsos.
+Django verifica cada pago completado con ATH Móvil y ATH Business. Los avisos de reembolso actualizan el total reembolsado. Si no sabes si se procesó un reembolso, [verifica el resultado](docs/services.md#uncertain-outcomes) antes de volver a intentarlo.
 
 ### Flujo de Pago con botón (Opcional)
 

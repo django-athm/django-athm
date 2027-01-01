@@ -1,6 +1,6 @@
 # Webhooks
 
-Treat each webhook as an anonymous notification. Completion requires a matching checkout ID, total, status and reference from [the payment API](https://github.com/evertec/ATHM-Payment-Button-API), plus [merchant search](https://github.com/evertec/athmovil-javascript-api#search). Refund notifications refresh the verified cumulative balance. The raw payload is untrusted.
+Anyone can send a webhook. Before marking a payment complete, Django checks the checkout ID, total, status and reference with [ATH Móvil](https://github.com/evertec/ATHM-Payment-Button-API). It also checks the [ATH Business transaction](https://github.com/evertec/athmovil-javascript-api#search). For refunds, Django reads the total refunded from ATH Business.
 
 ## Installing Webhooks
 
@@ -45,7 +45,9 @@ The first 32 hexadecimal characters of each digest identify a delivery. The proc
 
 Identical deliveries share a database row. When both IDs are missing, the key uses the sorted JSON payload. An expiration without an order ID is recorded without changing any payment.
 
-Malformed requests receive HTTP 200 without reserving a key. A failure while processing a stored event rolls back payment changes and returns HTTP 503. An admin replay uses the stored payload. A corrected delivery can replace it after successful verification. If a refund arrives before its payment, replay it once the corresponding payment exists. Monitor unprocessed events because the provider may not retry.
+Django returns HTTP 200 for malformed requests and saves no key. If processing a stored event fails, Django rolls back the payment changes and returns HTTP 503.
+
+Monitor unprocessed events. Evertec may not retry delivery. If a refund notice arrives before the payment, replay it in Django admin once the payment exists. A replay uses the stored payload. Django replaces that payload only after it verifies a corrected delivery.
 
 The webhook accepts anonymous POST requests even when `LoginRequiredMiddleware` is enabled. The recorded IP is the direct peer reported by Django. Configure trusted proxy handling at the server if needed.
 

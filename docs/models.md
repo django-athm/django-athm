@@ -47,7 +47,7 @@ class Status(models.TextChoices):
 
 ```python
 payment.is_successful      # True if COMPLETED
-payment.is_refundable      # Requires verified checkout eligibility and no pending operation
+payment.is_refundable      # Checks the local balance and pending operations
 payment.refundable_amount  # Decimal amount available for refund
 ```
 

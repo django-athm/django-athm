@@ -4,9 +4,11 @@ High-level services for managing ATH Móvil payments. Import from `django_athm.s
 
 ## PaymentService
 
-Use a transactional database and Django autocommit. Call initiation, authorization, cancellation and refund outside `atomic()`. With `ATOMIC_REQUESTS`, decorate custom views with [`non_atomic_requests`](https://docs.djangoproject.com/en/6.1/topics/db/transactions/). The built-in views already do this. Each operation commits its reservation before the provider request. Rolling back a database transaction cannot undo a charge.
+Use a transactional database with Django autocommit. Run payment operations outside `atomic()` so Django can record each attempt before contacting ATH Móvil. A database rollback cannot reverse a charge.
 
-Use a unique order ID per purchase. A duplicate key or unresolved operation raises `PaymentConflict` (a `ValueError`).
+If you use `ATOMIC_REQUESTS`, apply [`non_atomic_requests`](https://docs.djangoproject.com/en/6.1/topics/db/transactions/) to custom payment views. The built-in views already use it.
+
+Give each purchase a unique order ID. Django raises `PaymentConflict`, a subclass of `ValueError`, for duplicate keys or unresolved operations.
 
 ### initiate()
 
@@ -50,7 +52,7 @@ status = PaymentService.find_status(ecommerce_id)
 
 ### authorize()
 
-First call `sync_status(payment)` until the local payment reaches `CONFIRM`. Authorization checks the current provider status and amount again before submission.
+Poll with `PaymentService.sync_status(payment)`. Authorize only when the status is `CONFIRM`. Django checks the status and total with ATH Móvil again before submitting the charge.
 
 ```python
 reference_number = PaymentService.authorize(ecommerce_id, auth_token, expected_total=order.total)
@@ -80,25 +82,29 @@ PaymentService.update_phone_number(
 
 ### refund()
 
-Use one of the following calls. The default refunds the entire remaining balance. An explicit amount requires a stable key per refund on that payment.
+To refund the remaining balance, omit the amount.
+
+```python
+refund = PaymentService.refund(payment)
+```
+
+To specify an amount, give each refund a unique key. Keep that key if you need to check the outcome.
 
 ```python
 from decimal import Decimal
 
-refund = PaymentService.refund(payment)
-```
-
-```python
 refund = PaymentService.refund(
     payment, Decimal("10.00"), idempotency_key="return-12345"
 )
 ```
 
-Reload the payment before approving another refund. Django verifies the checkout, reference, original total and cumulative balance against [merchant search](https://github.com/evertec/athmovil-javascript-api#search). It checks the approved balance again under a row lock. An external refund can still race between the lookup and submission. Coordinate refunds through one system.
+Reload the payment before approving another refund. Django checks the reference, original total and total refunded against the checkout and [ATH Business](https://github.com/evertec/athmovil-javascript-api#search). It locks the payment row and checks the balance again.
+
+Use one system to issue refunds. A refund in another system can change the balance between the check and the request.
 
 ### Uncertain outcomes
 
-A timeout, contradictory response or failed local write can leave a submitted operation unresolved. Keep the original key. The [payment API](https://github.com/evertec/ATHM-Payment-Button-API) documents no guarantee that repeating a request is safe.
+A timeout, conflicting response or database error can leave the outcome unknown. Keep the original key and check for pending operations. The [payment API](https://github.com/evertec/ATHM-Payment-Button-API) does not guarantee that a retry is safe.
 
 ```python
 from django_athm.models import Operation
@@ -106,16 +112,20 @@ from django_athm.models import Operation
 pending = Operation.objects.filter(finished_at=None)
 ```
 
-For authorization or cancellation, use `PaymentService.sync_status(payment)` or wait for a verified terminal webhook. For lost initiation responses, investigate the request with ATH Business before creating another order.
+For authorization or cancellation, call `PaymentService.sync_status(payment)` or wait for a verified webhook confirming the final status. If you lost the response to an initiation request, check ATH Business before creating another order.
 
-For refunds, first confirm the **specific operation** with ATH Business and ensure the original worker has stopped. An unchanged balance alone cannot prove rejection. Only after independent confirmation, record the outcome in a trusted Django shell.
+For a refund, check that the original worker has stopped. Confirm that specific refund in ATH Business. An unchanged balance alone cannot prove that ATH Móvil declined it.
+
+Once ATH Business confirms the refund, record the outcome in a Django shell.
 
 ```python
 op = pending.get(payment=payment, kind=Operation.Kind.REFUND)
 PaymentService.reconcile_refund(op, outcome="completed")
 ```
 
-Use `"declined"` only for a definitive rejection. Reconciliation checks both provider balances, retains the used key and records the outcome without submitting a refund. It does not invent a refund reference or send a signal. A new attempt after a confirmed rejection requires fresh approval and a new key. If records disagree, leave the hold in place.
+Use `"declined"` only if ATH Business confirms the rejection. A new attempt requires fresh approval and a new key. If the records disagree, leave the operation pending.
+
+Reconciliation checks both balances and records the outcome. It keeps the original key in use. It sends no refund request, creates no refund reference and emits no signal.
 
 ### sync_status()
 

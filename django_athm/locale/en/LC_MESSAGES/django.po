@@ -71,7 +71,7 @@ msgid "Client"
 msgstr ""
 
 #: django_athm/admin.py:210
-msgid "Refund selected payments (full refund)"
+msgid "Refund the remaining balance on selected payments"
 msgstr ""
 
 #: django_athm/admin.py:240
@@ -141,7 +141,7 @@ msgid "Webhook URL"
 msgstr ""
 
 #: django_athm/admin.py:566
-msgid "Auto-detected from current request. Must use HTTPS."
+msgid "Check the webhook URL for this site. Use HTTPS."
 msgstr ""
 
 #: django_athm/admin.py:585
@@ -357,7 +357,7 @@ msgid "Home"
 msgstr ""
 
 #: django_athm/templates/admin/django_athm/payment/refund_confirmation.html:21
-msgid "Confirm Refund Operation"
+msgid "Review refunds"
 msgstr ""
 
 #: django_athm/templates/admin/django_athm/payment/refund_confirmation.html:23
@@ -373,7 +373,7 @@ msgid "Reference Number"
 msgstr ""
 
 #: django_athm/templates/admin/django_athm/payment/refund_confirmation.html:53
-msgid "Yes, refund these payments"
+msgid "Confirm refunds"
 msgstr ""
 
 #: django_athm/templates/admin/django_athm/payment/refund_confirmation.html:54
@@ -431,7 +431,7 @@ msgid "Yes, reprocess these webhooks"
 msgstr ""
 
 #: django_athm/templates/django_athm/button.html:879
-msgid "Payment status is unknown. Check ATH Móvil before trying again."
+msgid "We could not confirm the payment. Check ATH Móvil before trying again."
 msgstr ""
 
 #: django_athm/templates/django_athm/button.html:880
@@ -497,3 +497,31 @@ msgstr ""
 #: django_athm/templates/django_athm/button.html:961
 msgid "Try again"
 msgstr ""
+
+msgid "Total"
+msgstr ""
+
+msgid "The selection or balance changed. Review the refunds again."
+msgstr ""
+
+msgid "The refund went through. Django could not save the admin history entry."
+msgstr ""
+
+msgid "Webhook installation failed"
+msgstr ""
+
+#, python-format
+msgid "Reprocessed %(processed)d events with %(errors)d errors."
+msgstr ""
+
+#, python-format
+msgid "Refunded %d payment."
+msgid_plural "Refunded %d payments."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "Check %d unconfirmed refund in ATH Business before retrying."
+msgid_plural "Check %d unconfirmed refunds in ATH Business before retrying."
+msgstr[0] ""
+msgstr[1] ""

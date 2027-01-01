@@ -112,9 +112,13 @@ All endpoints under `django_athm:` namespace.
 | `/api/authorize/` | POST | Confirms payment |
 | `/api/cancel/` | POST | Cancels pending payment |
 
-Render the button with a request and a server-side session. The template signs the order for ten minutes and binds it to the session. Pass an immutable, globally unique `order_id` for each order. The default treats each new render as a separate purchase. Keep checkout pages out of shared caches.
+Render the button with a request and a server-side session. The signed order expires after ten minutes and works only in that session. Keep checkout pages out of shared caches.
 
-Custom clients must send only `checkout` (the rendered `data-athm-checkout` value) and `phone_number` to initiation. Send the CSRF token on each checkout POST. Keep the original session for polling, authorization and cancellation. Wait for `CONFIRM` before authorizing. On timeout or HTTP 409, check status and [reconcile the operation](services.md#uncertain-outcomes) before any new attempt.
+Give each order a unique `order_id` and reuse it when the page reloads. If you omit it, Django treats each page load as a new purchase.
+
+For a custom checkout, send only `checkout` and `phone_number` to the initiation endpoint. Copy `checkout` from the button's `data-athm-checkout` attribute. Include the CSRF token with every POST and keep the same session throughout checkout.
+
+Wait for `CONFIRM` before authorizing. If a request times out or returns HTTP 409, [check the outcome](services.md#uncertain-outcomes) before retrying.
 
 ## Management Commands
 

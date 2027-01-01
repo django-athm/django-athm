@@ -157,7 +157,10 @@ def test_admin_replays_then_confirms_full_refund(
             "django_athm.admin.PaymentAdmin.log_change", side_effect=DatabaseError
         ):
             result = admin_client.post(payments, post, follow=True)
-        assert b"Refund completed but admin history failed." in result.content
+        assert (
+            b"The refund went through. Django could not save the admin history entry."
+            in result.content
+        )
         assert b"Refunded 1 payment" in result.content
         assert b"unconfirmed refund" not in result.content
     else:
